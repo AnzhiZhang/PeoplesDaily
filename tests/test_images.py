@@ -61,15 +61,78 @@ class ImageGenerationTests(unittest.TestCase):
         )
 
     def test_limits_and_link_free_copy(self):
-        for value in ('字' * 101, '访问 example.com', '第一行\n第二行'):
+        for value in ('字' * 161, '访问 example.com', '第一行\n第二行'):
             payload = copy.deepcopy(VALID)
             payload['intro'] = value
             with self.assertRaises(ValidationError):
                 ImageDigest.model_validate(payload)
         payload = copy.deepcopy(VALID)
-        payload['highlights'][0]['body'] = '字' * 81
+        payload['highlights'][0]['body'] = '字' * 121
         with self.assertRaises(ValidationError):
             ImageDigest.model_validate(payload)
+
+    def test_overlong_response_is_corrected_before_saving(self):
+        daily = SimpleNamespace(
+            data=Data(
+                date='2026-12-12',
+                digest={'highlights': [{}], 'commentary': []},
+            ),
+            logger=MagicMock(),
+        )
+        invalid = copy.deepcopy(VALID)
+        invalid['highlights'][0]['body'] = '字' * 121
+        responses = [
+            SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(
+                    content=json.dumps(payload)
+                ))],
+                usage=None,
+            )
+            for payload in (invalid, VALID)
+        ]
+        with (
+            patch('src.generate_images.OpenAI') as factory,
+            patch('src.generate_images.commentary_context', return_value={}),
+        ):
+            create = (
+                factory.return_value.__enter__.return_value
+                .chat.completions.create
+            )
+            create.side_effect = responses
+            generate_image_digest(Config(), daily)
+        self.assertEqual(create.call_count, 2)
+        correction = create.call_args.kwargs['messages'][-1]['content']
+        self.assertIn('string_too_long', correction)
+        self.assertEqual(daily.data.images.model_dump(), VALID)
+
+    def test_invalid_responses_stop_after_three_attempts(self):
+        daily = SimpleNamespace(
+            data=Data(
+                date='2026-12-12',
+                digest={'highlights': [{}], 'commentary': []},
+            ),
+            logger=MagicMock(),
+        )
+        invalid = copy.deepcopy(VALID)
+        invalid['intro'] = '字' * 161
+        with (
+            patch('src.generate_images.OpenAI') as factory,
+            patch('src.generate_images.commentary_context', return_value={}),
+        ):
+            create = (
+                factory.return_value.__enter__.return_value
+                .chat.completions.create
+            )
+            create.return_value = SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(
+                    content=json.dumps(invalid)
+                ))],
+                usage=None,
+            )
+            with self.assertRaises(ValidationError):
+                generate_image_digest(Config(), daily)
+        self.assertEqual(create.call_count, 3)
+        self.assertIsNone(daily.data.images.intro)
 
     def test_image_items_must_match_full_digest_counts(self):
         original = DigestDataSection.model_validate(
@@ -160,7 +223,7 @@ class ImageGenerationTests(unittest.TestCase):
             commentary(body='字' * 100),
         ]
         ImageDigest.model_validate(payload)
-        payload['commentary'][0]['body'] += '字'
+        payload['commentary'][0]['body'] = '字' * 141
         with self.assertRaises(ValidationError):
             ImageDigest.model_validate(payload)
         payload['commentary'] = [commentary()] * 3
@@ -236,7 +299,7 @@ class ImageGenerationTests(unittest.TestCase):
                 for emphasis in options:
                     payload = copy.deepcopy(VALID)
                     payload['commentary'] = [
-                        commentary(emphasis, '字' * 100)
+                        commentary(emphasis, '字' * 140)
                         for i in range(count)
                     ]
                     for item in payload['commentary']:
@@ -248,7 +311,7 @@ class ImageGenerationTests(unittest.TestCase):
             for count in (1, 3, 4, 5):
                 payload = copy.deepcopy(VALID)
                 payload['highlights'][0].update(
-                    title='字' * 20, body='字' * 80
+                    title='字' * 20, body='字' * 120
                 )
                 payload['highlights'] *= count
                 daily.data.digest.highlights = [

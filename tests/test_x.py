@@ -44,6 +44,13 @@ class XCopyTests(unittest.TestCase):
         self.assertEqual(weighted_length('中文abc'), 7)
         self.assertLessEqual(weighted_length(post), 280)
 
+    def test_long_image_intro_preserves_complete_sentences(self):
+        intro = '关注今日政策进展。' * 16
+        post = build_post('2026-12-12', 8, intro)
+        self.assertLessEqual(weighted_length(post), 280)
+        self.assertTrue(post.endswith('。'))
+        self.assertIn('关注今日政策进展。', post)
+
 
 class XPublishTests(unittest.TestCase):
     def setUp(self):
@@ -119,6 +126,24 @@ class XPublishTests(unittest.TestCase):
             self.assertEqual(client.publish.call_count, 1)
             self.assertEqual(client.upload_image.call_count, 2)
         self.assertEqual(self.daily.status.x_post_id, '12345')
+
+    def test_image_failure_can_publish_without_media(self):
+        self.daily.image_paths = []
+        self.daily.data.images.intro = None
+        with patch('src.send_x.XClient') as mock:
+            client = self.client(mock)
+            send_x(self.config, self.daily)
+        client.upload_image.assert_not_called()
+        self.assertEqual(client.publish.call_args.args[1], [])
+        self.assertEqual(self.daily.status.x_post_id, '12345')
+
+    def test_text_post_omits_empty_media_payload(self):
+        with patch('src.send_x.requests.Session') as factory:
+            request = factory.return_value.request
+            request.return_value = response(200, {'data': {'id': '12345'}})
+            with XClient(self.config.x, self.token_path) as client:
+                client.publish('text', [])
+        self.assertEqual(request.call_args.kwargs['json'], {'text': 'text'})
 
     def test_upload_failure_does_not_publish(self):
         with patch('src.send_x.XClient') as mock:

@@ -1,10 +1,14 @@
 import asyncio
 import datetime
+import json
+import os
 import time
 from pathlib import Path
 
 from telegram import InputMediaPhoto
 from telegram.constants import ParseMode
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter
+from pydantic import BaseModel, Field
 from telegram.ext import Application
 from telegram.helpers import escape_markdown
 
@@ -16,6 +20,39 @@ __all__ = [
 ]
 
 MAX_MESSAGE_LEN = 3900
+
+
+class TelegramDelivery(BaseModel):
+    path: Path = Field(exclude=True)
+    channel_id: int
+    discussion_chat_id: int
+    caption: str
+    chunks: list[str]
+    channel_message_id: int | None = None
+    forward_id: int | None = None
+    replies_sent: int = 0
+    pending: str | None = None
+    completed: bool = False
+
+    @classmethod
+    def load(cls, path: Path, **values) -> 'TelegramDelivery':
+        if not path.exists():
+            return cls(path=path, **values)
+        # never treat unreadable delivery progress as a fresh send
+        delivery = cls.model_validate({
+            **json.loads(path.read_text('utf-8')), 'path': path,
+        })
+        if (
+            delivery.channel_id != values['channel_id']
+            or delivery.discussion_chat_id != values['discussion_chat_id']
+        ):
+            raise ValueError('Telegram destination differs from saved delivery')
+        return delivery
+
+    def save(self) -> None:
+        temporary = self.path.with_suffix('.tmp')
+        temporary.write_text(self.model_dump_json(indent=4), 'utf-8')
+        os.replace(temporary, self.path)
 
 
 def esc(text: str) -> str:
@@ -178,37 +215,102 @@ async def send_messages(
         chunks: list[str],
         token: str,
         channel_id: int,
-        discussion_chat_id: int
+        discussion_chat_id: int,
+        delivery: TelegramDelivery,
 ) -> None:
-    app = Application.builder().token(token).build()
+    if delivery.pending:
+        raise RuntimeError(
+            f'Telegram {delivery.pending} outcome is unknown; '
+            f'check the channel and reconcile {delivery.path} before retrying'
+        )
+    if delivery.completed:
+        return
+
+    builder = Application.builder().token(token)
+    builder.connect_timeout(20)
+    builder.read_timeout(120)
+    builder.write_timeout(120)
+    builder.media_write_timeout(120)
+    builder.pool_timeout(20)
+    builder.get_updates_connect_timeout(20)
+    builder.get_updates_read_timeout(30)
+    app = builder.build()
     async with app:
-        # send one album with a short introduction to channel
-        media = [
-            InputMediaPhoto(
-                path.read_bytes(), filename=path.name,
-                caption=caption if index == 0 else None,
-                parse_mode=ParseMode.MARKDOWN_V2 if index == 0 else None
-            )
-            for index, path in enumerate(images)
-        ]
-        messages = await app.bot.send_media_group(
-            chat_id=channel_id, media=media
-        )
+        # send the channel post only once, before resuming discussion replies
+        if delivery.channel_message_id is None:
+            media = [
+                InputMediaPhoto(
+                    path.read_bytes(), filename=path.name,
+                    caption=caption if index == 0 else None,
+                    parse_mode=ParseMode.MARKDOWN_V2 if index == 0 else None
+                )
+                for index, path in enumerate(images)
+            ]
+            delivery.pending = 'album' if media else 'channel post'
+            delivery.save()
+            try:
+                if media:
+                    messages = await app.bot.send_media_group(
+                        chat_id=channel_id, media=media
+                    )
+                    message_id = messages[0].message_id
+                else:
+                    message = await app.bot.send_message(
+                        chat_id=channel_id, text=caption,
+                        parse_mode=ParseMode.MARKDOWN_V2,
+                        disable_web_page_preview=True
+                    )
+                    message_id = message.message_id
+            except (BadRequest, Forbidden, RetryAfter):
+                delivery.pending = None
+                delivery.save()
+                raise
+            except NetworkError as error:
+                # delivery may have succeeded; keep the write-ahead marker
+                raise RuntimeError(
+                    'Telegram channel post outcome is unknown '
+                    f'({type(error).__name__}: {error}); '
+                    f'check the channel and reconcile {delivery.path}; '
+                    'automatic resend is blocked'
+                ) from None
+            delivery.channel_message_id = message_id
+            delivery.pending = None
+            delivery.save()
 
-        # wait for auto-forward to discussion group
-        forward_id = await wait_for_forward(
-            app, discussion_chat_id, messages[0].message_id
-        )
-
-        # send full digest and toc as replies to the album
-        for chunk in chunks:
-            await app.bot.send_message(
-                chat_id=discussion_chat_id,
-                text=chunk,
-                parse_mode=ParseMode.MARKDOWN_V2,
-                reply_to_message_id=forward_id,
-                disable_web_page_preview=True
+        # persist the discussion target before sending replies
+        if delivery.forward_id is None:
+            delivery.forward_id = await wait_for_forward(
+                app, discussion_chat_id, delivery.channel_message_id
             )
+            delivery.save()
+
+        for index in range(delivery.replies_sent, len(chunks)):
+            delivery.pending = f'reply {index + 1}'
+            delivery.save()
+            try:
+                await app.bot.send_message(
+                    chat_id=discussion_chat_id,
+                    text=chunks[index],
+                    parse_mode=ParseMode.MARKDOWN_V2,
+                    reply_to_message_id=delivery.forward_id,
+                    disable_web_page_preview=True
+                )
+            except (BadRequest, Forbidden, RetryAfter):
+                delivery.pending = None
+                delivery.save()
+                raise
+            except NetworkError as error:
+                raise RuntimeError(
+                    f'Telegram reply {index + 1} outcome is unknown '
+                    f'({type(error).__name__}: {error}); '
+                    f'check the discussion and reconcile {delivery.path}; '
+                    'automatic resend is blocked'
+                ) from None
+            delivery.replies_sent = index + 1
+            delivery.pending = None
+            delivery.save()
+        delivery.completed = True
+        delivery.save()
 
 
 def send_telegram(
@@ -222,21 +324,34 @@ def send_telegram(
         )
         return
 
-    # build album caption and full digest with toc replies
-    caption = (
-        f"{build_header(today_peoples_daily)}\n\n"
-        f"{esc(today_peoples_daily.data.images.intro)}"
+    # use text when image generation failed
+    intro = today_peoples_daily.data.images.intro
+    caption = build_header(today_peoples_daily)
+    if intro:
+        caption += f"\n\n{esc(intro)}"
+    chunks = (
+        split_message(build_digest_message(today_peoples_daily))
+        if today_peoples_daily.data.digest else []
     )
-    chunks = split_message(build_digest_message(today_peoples_daily))
     chunks.extend(build_messages(today_peoples_daily))
+    if not today_peoples_daily.image_paths:
+        today_peoples_daily.logger.warning(
+            'Telegram images unavailable; sending a text post'
+        )
+
+    # keep the original copy and progress across retries and restarts
+    delivery = TelegramDelivery.load(
+        Path(today_peoples_daily.dir_path) / 'telegram.json',
+        channel_id=config.telegram.channel_id,
+        discussion_chat_id=config.telegram.discussion_chat_id,
+        caption=caption, chunks=chunks,
+    )
     asyncio.run(send_messages(
-        caption, today_peoples_daily.image_paths, chunks,
+        delivery.caption, today_peoples_daily.image_paths, delivery.chunks,
         config.telegram.bot_token,
-        config.telegram.channel_id, config.telegram.discussion_chat_id
+        delivery.channel_id, delivery.discussion_chat_id, delivery
     ))
 
-    # update status
+    # telegram_sent still means both the channel post and replies completed
     today_peoples_daily.status.telegram_sent = True
-
-    # log
     today_peoples_daily.logger.info('Sent to Telegram')

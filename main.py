@@ -25,12 +25,17 @@ def run_after(
         task,
         config: Config,
         today_peoples_daily: TodayPeopleDaily,
-        *dependencies: Future | None
+        *dependencies: Future | None,
+        required: bool = True
 ):
     # propagate dependency failures before running the task
     for dependency in dependencies:
         if dependency is not None:
-            dependency.result()
+            try:
+                dependency.result()
+            except Exception:
+                if required:
+                    raise
     return task(config, today_peoples_daily)
 
 
@@ -58,21 +63,20 @@ def daily_task(
             60 * 30,
             daily_task,
             args=(config,),
-            kwargs={'date': date, 'retry': retry}
+            kwargs={
+                'date': datetime.date.fromisoformat(
+                    today_peoples_daily.data.date
+                ),
+                'retry': retry
+            }
         )
         thread.name = f"retry-{today_peoples_daily.data.date}"
         thread.start()
 
-    # retry
-    def retry_func(e: BaseException) -> None:
-        if retry:
-            schedule_retry()
-        else:
-            raise e
-
     # init today peoples daily
     today_peoples_daily = TodayPeopleDaily(logger, date)
     tasks = []
+    channels = []
     digest = None
     images = None
     oss = None
@@ -91,6 +95,7 @@ def daily_task(
                 generate_digest, config, today_peoples_daily
             )
             tasks.append(digest)
+            channels.append('Digest')
 
         # generate images
         if config.images.enabled:
@@ -98,11 +103,13 @@ def daily_task(
                 run_after, generate_images, config, today_peoples_daily, digest
             )
             tasks.append(images)
+            channels.append('Images')
 
         # upload to oss
         if config.oss.enabled:
             oss = executor.submit(upload_to_oss, config, today_peoples_daily)
             tasks.append(oss)
+            channels.append('OSS')
 
         # upload images to oss after image generation
         if config.oss.enabled and config.images.enabled:
@@ -110,46 +117,74 @@ def daily_task(
                 run_after, upload_images_to_oss,
                 config, today_peoples_daily, images
             ))
+            channels.append('OSS images')
 
         # send email after oss upload
         if config.email.enabled:
             tasks.append(executor.submit(
-                run_after, send_email, config, today_peoples_daily, oss
+                run_after, send_email, config, today_peoples_daily, oss,
+                required=False
             ))
+            channels.append('Email')
 
         # send telegram after image generation
         if config.telegram.enabled:
             tasks.append(executor.submit(
-                run_after, send_telegram, config, today_peoples_daily, images
+                run_after, send_telegram, config, today_peoples_daily, images,
+                required=False
             ))
+            channels.append('Telegram')
 
         # send x after image generation
         if config.x.enabled:
             tasks.append(executor.submit(
-                run_after, send_x, config, today_peoples_daily, images
+                run_after, send_x, config, today_peoples_daily, images,
+                required=False
             ))
+            channels.append('X')
 
-        # wait for all tasks and propagate failures
+        # report each branch independently
         wait(tasks)
-        for task in tasks:
-            task.result()
+        failed = False
+        for channel, task in zip(channels, tasks):
+            try:
+                task.result()
+            except Exception as error:
+                failed = True
+                logger.exception(
+                    f'{channel} failed for {today_peoples_daily.data.date}: '
+                    f'{error}'
+                )
+        if failed and retry:
+            schedule_retry()
 
         # return
         return today_peoples_daily
-    except NoPagesFoundError as e:
+    except NoPagesFoundError:
         logger.warning(f"No pages found for {today_peoples_daily.data.date}")
-        return retry_func(e)
-    except FunctionTimedOut as e:
+        if retry:
+            schedule_retry()
+        return None
+    except FunctionTimedOut:
         logger.warning(f"Timed out for {today_peoples_daily.data.date}")
-        return retry_func(e)
+        if retry:
+            schedule_retry()
+        return None
     except Exception as e:
-        logger.exception("Unknown error occurred", exc_info=e)
-        return retry_func(e)
+        logger.exception(f"Download or task setup failed: {e}")
+        if retry:
+            schedule_retry()
+        return None
     finally:
         # save progress after all workers finish, including failed runs
         wait(tasks)
         if today_peoples_daily.status.downloaded:
-            today_peoples_daily.save()
+            try:
+                today_peoples_daily.save()
+            except Exception as error:
+                logger.exception(f'Saving daily progress failed: {error}')
+                if retry:
+                    schedule_retry()
 
 
 def main_once(config: Config, date: datetime.date) -> None:
@@ -168,7 +203,10 @@ def main_cron(config: Config) -> None:
         hour='22',
         minute='0',
         args=(config,),
-        kwargs={'retry': True}
+        kwargs={'retry': True},
+        misfire_grace_time=15 * 60,
+        coalesce=True,
+        max_instances=1
     )
 
     # start scheduler

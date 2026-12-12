@@ -15,6 +15,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -103,7 +104,7 @@ class PlainTextModel(BaseModel):
 
 class ImageHighlight(PlainTextModel):
     title: str = Field(min_length=1, max_length=20)
-    body: str = Field(min_length=1, max_length=80)
+    body: str = Field(min_length=1, max_length=120)
 
 
 class ImageMetric(PlainTextModel):
@@ -129,12 +130,12 @@ class ImageEmphasis(PlainTextModel):
 
 class ImageCommentary(PlainTextModel):
     title: str = Field(min_length=1, max_length=20)
-    body: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=140)
     emphasis: ImageEmphasis | None = None
 
 
 class ImageDigest(PlainTextModel):
-    intro: str = Field(min_length=1, max_length=100)
+    intro: str = Field(min_length=1, max_length=160)
     highlights: list[ImageHighlight] = Field(min_length=1, max_length=5)
     commentary: list[ImageCommentary] = Field(
         default_factory=list, max_length=2
@@ -263,37 +264,70 @@ def generate_image_digest(
         }
 
         # generate image digest
+        messages = [
+            {'role': 'system', 'content': PROMPT},
+            {
+                'role': 'user',
+                'content': json.dumps(payload, ensure_ascii=False),
+            },
+        ]
         with OpenAI(
             base_url=config.digest.base_url or None,
             api_key=config.digest.api_key,
             timeout=300,
             max_retries=0,
         ) as client:
-            response = client.chat.completions.create(
-                model=config.digest.model,
-                messages=[
-                    {'role': 'system', 'content': PROMPT},
-                    {
+            for attempt in range(3):
+                response = client.chat.completions.create(
+                    model=config.digest.model,
+                    messages=list(messages),
+                    response_format={'type': 'json_object'},
+                )
+                content = response.choices[0].message.content
+
+                # log usage
+                if response.usage:
+                    today_peoples_daily.logger.debug(
+                        'Image digest tokens: '
+                        f'input {response.usage.prompt_tokens}, '
+                        f'output {response.usage.completion_tokens}'
+                    )
+
+                # correct invalid output without cutting factual sentences
+                try:
+                    result = ImageDigest.model_validate_json(content)
+                    validate_item_counts(
+                        result, today_peoples_daily.data.digest
+                    )
+                except ValueError as error:
+                    details = (
+                        error.json(include_input=False, include_url=False)
+                        if isinstance(error, ValidationError)
+                        else str(error)
+                    )
+                    if attempt == 2:
+                        raise
+                    today_peoples_daily.logger.warning(
+                        f'Image digest validation failed: {details}; '
+                        f'retrying ({attempt + 2}/3)'
+                    )
+                    if content:
+                        messages.append({
+                            'role': 'assistant', 'content': content,
+                        })
+                    messages.append({
                         'role': 'user',
-                        'content': json.dumps(payload, ensure_ascii=False),
-                    },
-                ],
-                response_format={'type': 'json_object'},
-            )
+                        'content': (
+                            '上次结果未通过校验：' + details
+                            + '。请修正并返回完整 JSON，保留全部条目及顺序。'
+                            '请压缩超长内容、检查字数，不要截断句子。'
+                            '仅返回 intro、highlights、commentary。'
+                        ),
+                    })
+                else:
+                    break
 
-        # validate result
-        result = ImageDigest.model_validate_json(
-            response.choices[0].message.content
-        )
-        validate_item_counts(result, today_peoples_daily.data.digest)
         verify_emphasis(result, contexts, today_peoples_daily.logger)
-
-        # log
-        if response.usage:
-            today_peoples_daily.logger.debug(
-                f'Image digest tokens: input {response.usage.prompt_tokens}, '
-                f'output {response.usage.completion_tokens}'
-            )
 
     # update image data
     today_peoples_daily.data.images = ImagesDataSection.model_validate(
@@ -491,6 +525,9 @@ class ImageRenderer:
         gap = 14 if count == 5 else 20 if compact else 38
         y = 344
         for index, item in enumerate(digest.highlights, 1):
+            item_body_size = body_size
+            if len(item.body) > 80:
+                item_body_size = min(body_size, 24 if compact else 28)
             number_font = self.font(28 if compact else 34, True)
             number_bounds = number_font.getbbox('国')
             title_bounds = self.font(title_size, True).getbbox('国')
@@ -523,8 +560,10 @@ class ImageRenderer:
             )
             y = (
                 self.paragraph(
-                    draw, item.body, 152, y, size=body_size, width=974,
-                    leading=1.4 if compact else 1.7
+                    draw, item.body, 152, y, size=item_body_size, width=974,
+                    leading=(
+                        1.4 if compact else 1.5 if len(item.body) > 80 else 1.7
+                    )
                 )
                 + (10 if compact else 18)
             )
@@ -647,9 +686,13 @@ class ImageRenderer:
                 item.body,
                 74,
                 y,
-                size=(29 if item.emphasis else 34) if compact else 36,
-                leading=1.65,
-            ) + (22 if compact else 36)
+                size=(
+                    (26 if len(item.body) > 100 else 29)
+                    if compact and item.emphasis
+                    else 34 if compact else 36
+                ),
+                leading=1.4 if compact and len(item.body) > 100 else 1.65,
+            ) + (18 if compact else 36)
             if item.emphasis:
                 draw.line((74, y, 1126, y), fill=RULE, width=1)
                 y = self.emphasis(

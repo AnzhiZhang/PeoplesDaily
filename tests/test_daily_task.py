@@ -1,8 +1,11 @@
+import datetime
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+from apscheduler.schedulers.background import BackgroundScheduler
 
 import main
 from src.config import Config
@@ -20,6 +23,7 @@ class DailyTaskTests(unittest.TestCase):
         oss=True,
         failure=None,
         block_digest=False,
+        retry=False,
     ):
         events = []
 
@@ -67,12 +71,14 @@ class DailyTaskTests(unittest.TestCase):
             }
         )
         config.validate()
+        logs = MagicMock()
         with (
             ThreadPoolExecutor(max_workers=4) as pool,
+            patch.object(main.threading, 'Timer') as timer,
             patch.multiple(
                 main,
                 executor=pool,
-                logger=MagicMock(),
+                logger=logs,
                 TodayPeopleDaily=Daily,
                 generate_digest=action('digest'),
                 generate_images=action('images'),
@@ -84,11 +90,15 @@ class DailyTaskTests(unittest.TestCase):
                 func_timeout=lambda timeout, function: function(),
             ),
         ):
-            if failure:
-                with self.assertRaisesRegex(RuntimeError, failure + ' failed'):
-                    main.daily_task(config)
-            else:
-                main.daily_task(config)
+            main.daily_task(config, retry=retry)
+        if retry and failure:
+            timer.assert_called_once()
+            self.assertEqual(
+                timer.call_args.kwargs['kwargs']['date'],
+                datetime.date(2026, 11, 7),
+            )
+        if failure and failure != 'download':
+            self.assertTrue(logs.exception.called)
         return events
 
     def test_dependencies_and_parallel_digest(self):
@@ -110,7 +120,7 @@ class DailyTaskTests(unittest.TestCase):
         ):
             self.assertLess(events.index(before), events.index(after))
 
-    def test_failures_are_propagated_after_saving_completed_work(self):
+    def test_channel_failures_are_isolated_and_progress_is_saved(self):
         for name in (
             'digest',
             'images',
@@ -126,19 +136,60 @@ class DailyTaskTests(unittest.TestCase):
                 self.assertEqual(events[-1], 'save')
                 self.assertEqual(events.count('save'), 1)
                 if name in ('digest', 'images'):
-                    self.assertNotIn('x', events)
-                    self.assertNotIn('telegram', events)
+                    self.assertIn('x', events)
+                    self.assertIn('telegram', events)
                     self.assertNotIn('oss_images', events)
                 if name == 'oss':
-                    self.assertNotIn('email', events)
+                    self.assertIn('email', events)
                     self.assertIn('oss_images', events)
                 if name == 'oss_images':
                     self.assertIn('email', events)
                     self.assertIn('telegram', events)
                     self.assertIn('x', events)
 
+    def test_failed_telegram_retries_original_date_without_blocking_email(self):
+        events = self.run_pipeline(failure='telegram', retry=True)
+        self.assertIn('email', events)
+        self.assertIn('x', events)
+        self.assertEqual(events[-1], 'save')
+
     def test_download_failure_does_not_save_incomplete_data(self):
         self.assertEqual(self.run_pipeline(failure='download'), [])
+
+    def test_two_second_scheduler_delay_runs_once(self):
+        scheduler = BackgroundScheduler(timezone=datetime.UTC)
+        started = threading.Event()
+        calls = []
+        start = scheduler.start
+
+        def start_late():
+            start(paused=True)
+            job = scheduler.get_jobs()[0]
+            self.assertEqual(job.misfire_grace_time, 900)
+            self.assertTrue(job.coalesce)
+            self.assertEqual(job.max_instances, 1)
+            job.modify(next_run_time=(
+                datetime.datetime.now(datetime.UTC)
+                - datetime.timedelta(seconds=2)
+            ))
+            scheduler.resume()
+
+        def run(*args, **kwargs):
+            calls.append(kwargs)
+            started.set()
+
+        def exit_after_run():
+            self.assertTrue(started.wait(3))
+            return 'exit'
+
+        with (
+            patch.object(scheduler, 'start', side_effect=start_late),
+            patch.object(main, 'BackgroundScheduler', return_value=scheduler),
+            patch.object(main, 'daily_task', side_effect=run),
+            patch('builtins.input', side_effect=exit_after_run),
+        ):
+            main.main_cron(Config())
+        self.assertEqual(len(calls), 1)
 
     def test_disabled_digest_channels(self):
         self.assertCountEqual(

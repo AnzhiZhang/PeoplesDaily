@@ -35,14 +35,22 @@ def weighted_length(text: str) -> int:
 def build_post(date: str, page_count: int, intro: str) -> str:
     issue_date = datetime.date.fromisoformat(date)
     weekday = '一二三四五六日'[issue_date.weekday()]
-    text = (
+    header = (
         '人民日报今日速读\n'
         f'{issue_date:%Y年%m月%d日} 星期{weekday}｜今日{page_count}版\n\n'
-        f'{intro}'
     )
-    if weighted_length(text) > 280:
-        raise ValueError('X post exceeds 280 weighted characters')
-    return text
+    # preserve complete sentences when a longer image intro exceeds X's limit
+    if weighted_length(header + intro) > 280:
+        sentences = intro.split('。')
+        intro = ''
+        for sentence in sentences:
+            candidate = intro + sentence + '。'
+            if weighted_length(header + candidate) > 280:
+                break
+            intro = candidate
+        if not intro:
+            intro = '今日报纸已更新，详见原文。'
+    return header + intro
 
 
 class XAPIError(RuntimeError):
@@ -286,11 +294,10 @@ class XClient:
         return media_id
 
     def publish(self, text: str, media_ids: list[str]) -> str:
-        response = self.request(
-            'POST',
-            '/tweets',
-            json={'text': text, 'media': {'media_ids': media_ids}},
-        )
+        payload = {'text': text}
+        if media_ids:
+            payload['media'] = {'media_ids': media_ids}
+        response = self.request('POST', '/tweets', json=payload)
         post_id = str(response.get('data', {}).get('id', ''))
         if not post_id.isdigit():
             raise XAPIError('X create-post response returned no post ID')
@@ -306,11 +313,21 @@ def send_x(config: Config, today_peoples_daily: TodayPeopleDaily) -> str:
         )
         return url
 
-    # build post from shared image content
+    # fall back to the original digest when images are unavailable
+    intro = today_peoples_daily.data.images.intro
+    if not intro and today_peoples_daily.data.digest:
+        intro = '；'.join(
+            item['title']
+            for item in today_peoples_daily.data.digest.highlights
+        )
+    if not today_peoples_daily.image_paths:
+        today_peoples_daily.logger.warning(
+            'X images unavailable; publishing a text post'
+        )
     text = build_post(
         today_peoples_daily.data.date,
         today_peoples_daily.data.page_count,
-        today_peoples_daily.data.images.intro
+        intro or '今日报纸已更新，详见原文。'
     )
 
     # publish to x
