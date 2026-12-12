@@ -388,6 +388,7 @@ class ImageRenderer:
     def __init__(self, daily: TodayPeopleDaily, total: int):
         self.daily = daily
         self.total = total
+        self.font_index = 0
         if sys.platform == 'darwin':
             self.regular = '/System/Library/Fonts/STHeiti Light.ttc'
             self.bold = '/System/Library/Fonts/STHeiti Medium.ttc'
@@ -399,6 +400,8 @@ class ImageRenderer:
                 '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
             )
             self.bold = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
+            # select Simplified Chinese in the Noto CJK collection
+            self.font_index = 2
         self.pages = {
             article.url: page.page
             for page in daily.pages
@@ -406,7 +409,9 @@ class ImageRenderer:
         }
 
     def font(self, size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-        return ImageFont.truetype(self.bold if bold else self.regular, size)
+        return ImageFont.truetype(
+            self.bold if bold else self.regular, size, index=self.font_index
+        )
 
     def paragraph(
         self,
