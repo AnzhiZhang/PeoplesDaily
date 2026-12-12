@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.3](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.2...v2.7.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* isolate delivery failures and prevent duplicate Telegram sends ([56d761e](https://github.com/AnzhiZhang/PeoplesDaily/commit/56d761e37a5d3bf8534376ba2ea474ccba02336f))
+* select Simplified Chinese glyphs for image fonts ([1b38605](https://github.com/AnzhiZhang/PeoplesDaily/commit/1b386058a7b75e72dc30e7f3dc42a96f313164e4))
+
 ## [2.7.2](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.1...v2.7.2) (2026-11-11)
 
 
