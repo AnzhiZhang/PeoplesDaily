@@ -343,6 +343,21 @@ class ImageCanvas:
     def text(self, xy, text, font, fill, anchor='la') -> None:
         font = font.font_variant(size=font.size * IMAGE_SCALE)
         x, y = (coordinate * IMAGE_SCALE for coordinate in xy)
+        # center labels by visible glyph bounds, including font bearings
+        if anchor == 'mm':
+            bounds = font.getmask(text).getbbox()
+            if bounds is None:
+                return
+            left, top = font.getbbox(text)[:2]
+            self.draw.text(
+                (
+                    x - left - (bounds[0] + bounds[2]) / 2,
+                    y - top - (bounds[1] + bounds[3]) / 2,
+                ),
+                text, font=font, fill=fill, anchor='la'
+            )
+            return
+
         width = font.getlength(text)
         if anchor[0] == 'r':
             x -= width
@@ -670,11 +685,11 @@ class ImageRenderer:
                     (74, y, 74 + tag_width, y + height), radius=4, fill=RED
                 )
                 draw.text(
-                    (74 + tag_width / 2, y + 9),
+                    (74 + tag_width / 2, y + height / 2),
                     tag,
                     font=self.font(size, True),
                     fill='white',
-                    anchor='ma',
+                    anchor='mm',
                 )
                 y += 65 if compact else 92
             y = self.paragraph(

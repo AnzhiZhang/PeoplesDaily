@@ -60,6 +60,27 @@ class ImageGenerationTests(unittest.TestCase):
             abs((chinese[1] + chinese[3]) / 2 - (digits[1] + digits[3]) / 2), 1
         )
 
+    def test_commentary_labels_are_visually_centered(self):
+        renderer = ImageRenderer(SimpleNamespace(pages=[]), 3)
+        for size, height in ((23, 43), (25, 51)):
+            for tag in ('和音', '人民时评', '人民论坛'):
+                with self.subTest(size=size, tag=tag):
+                    image = Image.new('RGB', (600, 240), 'black')
+                    draw = ImageCanvas(image)
+                    center = (150, height / 2 + 20)
+                    draw.text(
+                        center, tag, renderer.font(size, True),
+                        fill='white', anchor='mm'
+                    )
+                    bounds = image.convert('L').getbbox()
+                    self.assertIsNotNone(bounds)
+                    self.assertLessEqual(
+                        abs((bounds[0] + bounds[2]) / 2 - center[0] * 2), 1
+                    )
+                    self.assertLessEqual(
+                        abs((bounds[1] + bounds[3]) / 2 - center[1] * 2), 1
+                    )
+
     def test_limits_and_link_free_copy(self):
         for value in ('字' * 161, '访问 example.com', '第一行\n第二行'):
             payload = copy.deepcopy(VALID)
