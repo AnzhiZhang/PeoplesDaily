@@ -441,34 +441,61 @@ class ImageRenderer:
         leading=1.6,
     ):
         font = self.font(size, bold)
-        lines, line = [], ''
+        opening = '（《〈【〔〖〘〚([{“‘'
+        closing = '，。；：！？、）》〉】〕〗〙〛)]}’”.,;:!?%％‰… '
 
-        # keep dates, numbers and English words together
-        for char in re.findall(r'[A-Za-z0-9]+|.', text):
-            if font.getlength(line + char) > width and line:
-                if len(char) == 1 and char in '，。；：！？、）》】’”':
-                    lines.append(line[:-1])
-                    line = line[-1] + char
-                else:
-                    lines.append(line)
-                    line = char
-            else:
-                line += char
-        if line:
-            lines.append(line)
+        # preserve numeric expressions and words unless they exceed a full line
+        preferred = set()
+        for match in re.finditer(
+            r'[+-]?\d+(?:[.,:/-]\d+)*(?:[%％‰]|[A-Za-z]+)?'
+            r"|[A-Za-z]+(?:['’-][A-Za-z]+)*|.",
+            text,
+        ):
+            preferred.add(match.end())
+            if font.getlength(match.group()) > width:
+                preferred.update(range(match.start() + 1, match.end()))
 
-        # avoid a short final line
-        if len(lines) > 1 and font.getlength(lines[-1]) < size * 4:
-            previous = re.findall(r'[A-Za-z0-9]+|.', lines[-2])
-            while len(previous) > 1 and (
-                font.getlength(lines[-1]) < size * 4
-                or lines[-1][0] in '，。；：！？、）》】’”'
-            ):
-                lines[-1] = previous.pop() + lines[-1]
-            lines[-2] = ''.join(previous)
-        for line in lines:
-            draw.text((x, y), line, font=font, fill=color)
+        # closing punctuation stays with the preceding text; opening with next
+        boundaries = [
+            position for position in range(1, len(text) + 1)
+            if position == len(text) or (
+                text[position - 1] not in opening
+                and text[position] not in closing
+            )
+        ]
+        preferred = [p for p in boundaries if p in preferred]
+        ends = []
+        start = 0
+        while start < len(text):
+            for positions in (preferred, boundaries):
+                end = next((
+                    p for p in reversed(positions)
+                    if p > start and font.getlength(text[start:p]) <= width
+                ), None)
+                if end is not None:
+                    break
+            if end is None:
+                raise ValueError('Paragraph width cannot fit a text segment')
+            ends.append(end)
+            start = end
+
+        # balance a short final line without splitting tokens or overflowing
+        if len(ends) > 1 and (
+            font.getlength(text[ends[-2]:]) < size * 4
+        ):
+            start = ends[-3] if len(ends) > 2 else 0
+            for position in reversed(preferred):
+                if start < position < ends[-2] and (
+                    size * 4 <= font.getlength(text[position:]) <= width
+                ):
+                    ends[-2] = position
+                    break
+
+        start = 0
+        for end in ends:
+            draw.text((x, y), text[start:end], font=font, fill=color)
             y += round(size * leading)
+            start = end
         return y
 
     def base(self, title: str, number: int) -> tuple[Image.Image, ImageCanvas]:

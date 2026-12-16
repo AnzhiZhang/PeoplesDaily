@@ -81,6 +81,57 @@ class ImageGenerationTests(unittest.TestCase):
                         abs((bounds[1] + bounds[3]) / 2 - center[1] * 2), 1
                     )
 
+    def test_paragraph_punctuation_stays_on_the_correct_side(self):
+        renderer = ImageRenderer(SimpleNamespace(pages=[]), 3)
+        text = '条例《中华人民共和国检察公益诉讼法》，明确“保护范围”。'
+        font = renderer.font(32)
+        for count in (5, 8, 12, 20):
+            with self.subTest(width=count):
+                draw = MagicMock()
+                width = font.getlength('字' * count)
+                renderer.paragraph(draw, text, 0, 0, size=32, width=width)
+                lines = [call.args[1] for call in draw.text.call_args_list]
+                self.assertEqual(''.join(lines), text)
+                for line in lines:
+                    self.assertNotIn(line[0], '，。；：！？、）》】’”')
+                    self.assertNotIn(line[-1], '（《【“‘')
+                    self.assertLessEqual(font.getlength(line), width)
+
+    def test_paragraph_keeps_numeric_expressions_together(self):
+        renderer = ImageRenderer(SimpleNamespace(pages=[]), 3)
+        font = renderer.font(32)
+        for number in ('12.8%', '1,234.56', '2026-12-16', '3.4MB', '-12.8%'):
+            with self.subTest(number=number):
+                draw = MagicMock()
+                prefix = '字' * 8
+                width = font.getlength(prefix + number[:len(number) // 2])
+                text = prefix + number + '，政策效果逐步显现。'
+                renderer.paragraph(draw, text, 0, 0, size=32, width=width)
+                lines = [call.args[1] for call in draw.text.call_args_list]
+                self.assertEqual(''.join(lines), text)
+                self.assertTrue(any(number in line for line in lines))
+                self.assertTrue(all(
+                    font.getlength(line) <= width for line in lines
+                ))
+
+    def test_long_tokens_wrap_without_clipping_or_losing_text(self):
+        renderer = ImageRenderer(SimpleNamespace(pages=[]), 3)
+        font = renderer.font(32)
+        for token in ('W' * 110, '9' * 110):
+            with self.subTest(token=token[0]):
+                draw = MagicMock()
+                text = '说明' + token + '，结束。'
+                renderer.paragraph(draw, text, 0, 0, size=32, width=974)
+                lines = [call.args[1] for call in draw.text.call_args_list]
+                self.assertGreater(len(lines), 1)
+                self.assertEqual(''.join(lines), text)
+                self.assertTrue(all(
+                    font.getlength(line) <= 974 for line in lines
+                ))
+                self.assertTrue(all(
+                    line[0] not in '，。' for line in lines
+                ))
+
     def test_limits_and_link_free_copy(self):
         for value in ('字' * 161, '访问 example.com', '第一行\n第二行'):
             payload = copy.deepcopy(VALID)
