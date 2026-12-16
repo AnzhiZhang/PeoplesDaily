@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.4](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.3...v2.7.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* center commentary label text within its background ([1fce7ea](https://github.com/AnzhiZhang/PeoplesDaily/commit/1fce7ea8a6009115f1db91026a34c7a8662f3524))
+* wrap image text without broken punctuation or clipped words ([fa0e004](https://github.com/AnzhiZhang/PeoplesDaily/commit/fa0e004dd6e48c678a811698b17ff299f75a2ca7))
+
 ## [2.7.3](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.2...v2.7.3) (2026-12-12)
 
 
