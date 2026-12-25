@@ -46,8 +46,6 @@ def upload(repository, config, daily, images=False, replace=False):
             if bucket.object_exists(existing[name]):
                 registered = bucket.head_object(existing[name])
                 if registered.content_length == path.stat().st_size:
-                    if name == 'zip':
-                        bucket.put_object_acl(existing[name], 'private')
                     repository.file(
                         daily,
                         name,
@@ -58,19 +56,6 @@ def upload(repository, config, daily, images=False, replace=False):
                         ),
                     )
                     continue
-        content_type = (
-            'image/png'
-            if images
-            else 'application/pdf'
-            if name == 'pdf'
-            else 'application/zip'
-        )
-        headers = {
-            'Content-Type': content_type,
-            'x-oss-storage-class': 'Standard',
-        }
-        if name == 'zip':
-            headers['x-oss-object-acl'] = 'private'
         metadata = (
             bucket.head_object(key) if bucket.object_exists(key) else None
         )
@@ -80,12 +65,9 @@ def upload(repository, config, daily, images=False, replace=False):
             or metadata.content_length != path.stat().st_size
         )
         if uploaded:
-            bucket.put_object_from_file(key, str(path), headers=headers)
-        elif name == 'zip':
-            bucket.put_object_acl(key, 'private')
-        storage_class = (
-            'Standard'
-            if uploaded
-            else metadata.headers.get('x-oss-storage-class', 'Standard')
+            bucket.put_object_from_file(key, str(path))
+            metadata = bucket.head_object(key)
+        storage_class = metadata.headers.get(
+            'x-oss-storage-class', 'Standard'
         )
         repository.file(daily, name, path, key, storage_class)

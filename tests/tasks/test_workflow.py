@@ -681,11 +681,9 @@ class WorkflowTests(unittest.TestCase):
         puts = []
         acls = []
 
-        def put(key, path, headers):
+        def put(key, path):
             objects[key] = Path(path).read_bytes()
             puts.append(key)
-            if key.endswith('.zip'):
-                self.assertEqual(headers['x-oss-object-acl'], 'private')
 
         bucket = SimpleNamespace(
             object_exists=lambda key: key in objects,
@@ -708,8 +706,7 @@ class WorkflowTests(unittest.TestCase):
             oss.upload(self.repository, config, daily)
             self.assertEqual(len(puts), 2)
             self.assertEqual(len(self.repository.stored_files(self.date)), 2)
-            self.assertTrue(acls)
-            self.assertTrue(all(acl == 'private' for _, acl in acls))
+            self.assertFalse(acls)
             # A registered object removed remotely is repaired on retry.
             key = self.repository.stored_files(self.date)['pdf']
             objects.pop(key)
@@ -722,7 +719,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(len(db.scalars(select(File)).all()), 2)
         self.assertFalse(list(Path(self.directory.name).rglob('data.json')))
 
-    def test_overwriting_unregistered_ia_object_registers_standard(self):
+    def test_upload_registers_actual_storage_class(self):
         self.issue()
         daily = DailyIssue(
             self.repository,
@@ -732,19 +729,24 @@ class WorkflowTests(unittest.TestCase):
         )
         Path(daily.merged_pdf_path).write_bytes(b'new pdf')
         Path(daily.pages_zip_path).write_bytes(b'new zip')
+        uploaded = {}
+
+        def put(key, path):
+            uploaded[key] = Path(path).stat().st_size
+
         bucket = SimpleNamespace(
             object_exists=lambda key: True,
             head_object=lambda key: SimpleNamespace(
-                content_length=1,
+                content_length=uploaded.get(key, 1),
                 headers={'x-oss-storage-class': 'IA'},
             ),
-            put_object_from_file=lambda *args, **kwargs: None,
+            put_object_from_file=put,
         )
         with patch('backend.storage.oss.create_bucket', return_value=bucket):
             oss.upload(self.repository, Config(), daily)
         with self.sessions() as db:
             self.assertEqual(
-                set(db.scalars(select(File.storage_class))), {'Standard'}
+                set(db.scalars(select(File.storage_class))), {'IA'}
             )
 
     def test_telegram_failure_does_not_block_real_email_progress(self):
