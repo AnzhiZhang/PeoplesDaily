@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from backend.config import Config
 from backend.db.models import (
     AccessLog,
     File,
@@ -18,7 +19,9 @@ from backend.db.repository import Repository
 from backend.db.session import utcnow
 from backend.services.integrity import file_inventory
 from backend.services.statistics import report
-from backend.tasks.scheduler import ACTIVE, create_run
+from backend.tasks.scheduler import ACTIVE, create_run, task_steps
+
+from .dependencies import administrator, public_user, session
 
 
 def fields(record, *names):
@@ -28,6 +31,7 @@ def fields(record, *names):
 class RunRequest(BaseModel):
     date: datetime.date
     mode: Literal['missing', 'verify', 'replace'] = 'missing'
+    steps: list[Literal['digest', 'images', 'oss']] | None = None
     regenerate: list[Literal['download', 'digest', 'images']] = Field(
         default_factory=list
     )
@@ -50,8 +54,6 @@ class Reconcile(BaseModel):
     results: dict
     confirm: bool
 
-
-from .dependencies import administrator, public_user, session
 
 router = APIRouter(prefix='/api/admin', dependencies=[Depends(administrator)])
 
@@ -117,6 +119,9 @@ def scheduler(
     worker = getattr(request.app.state, 'worker', None)
     return {
         'schedule_enabled': bool(worker and worker.config.cron_enabled),
+        'steps': sorted(task_steps(worker.config, {})) if worker else [],
+        'channels': [name for name in ('email', 'telegram', 'x')
+                     if worker and getattr(worker.config, name).enabled],
         'timezone': 'Asia/Shanghai',
         'hour': 6,
         'minute': 0,
@@ -159,20 +164,34 @@ def runs(
 
 @router.post('/runs', status_code=201)
 def enqueue(request: Request, values: RunRequest):
+    if values.mode == 'verify' and (
+        values.steps or values.regenerate or values.publish or values.republish
+    ):
+        raise HTTPException(400, '校验任务不能生成、上传或发布内容')
     if (
         values.mode == 'replace' or values.republish or values.regenerate
     ) and not values.confirm:
         raise HTTPException(400, '覆盖、重新生成或重新发布需要确认')
     if values.republish and not values.publish:
         raise HTTPException(400, '请选择重新发布的渠道')
+    options = values.model_dump(
+        exclude={'date', 'mode', 'max_attempts', 'confirm'}
+    )
+    worker = getattr(request.app.state, 'worker', None)
+    config = worker.config if worker else Config.load()
+    try:
+        task_steps(config, options)
+        for channel in values.publish:
+            if not getattr(config, channel).enabled:
+                raise ValueError('所选发布渠道未启用')
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     try:
         identifier = create_run(
             request.app.state.sessions,
             values.date,
             mode=values.mode,
-            options=values.model_dump(
-                exclude={'date', 'mode', 'max_attempts', 'confirm'}
-            ),
+            options=options,
             max_attempts=values.max_attempts,
         )
     except ValueError as error:
@@ -186,7 +205,9 @@ def run_detail(identifier: int, db=Depends(session)):
     if not run:
         raise HTTPException(404)
     return {
-        **fields(run, 'id', 'date', 'status', 'error', 'attempts', 'options'),
+        **fields(
+            run, 'id', 'date', 'mode', 'status', 'error', 'attempts', 'options'
+        ),
         'steps': [
             fields(
                 step,

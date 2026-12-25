@@ -473,6 +473,16 @@ function TaskDetail({ id }: { id: number }) {
       <Paragraph>
         {data.date} {statusTag(data.status)}
       </Paragraph>
+      <Paragraph type="secondary">
+        执行步骤：
+        {data.mode === "verify"
+          ? "校验已有结果"
+          : Array.isArray(data.options.steps)
+            ? ["download", ...data.options.steps]
+                .map((name: string) => stepNames[name] || name)
+                .join("、")
+            : "按全局配置"}
+      </Paragraph>
       {data.error && <Alert type="error" title={data.error} />}
       <Table
         rowKey="id"
@@ -638,14 +648,27 @@ function Scheduler() {
   );
   const schedule = useLoad<{
     schedule_enabled: boolean;
+    steps: string[];
+    channels: string[];
   }>("/admin/scheduler");
   const [busy, setBusy] = useState(false);
+  const [form] = Form.useForm();
+  const mode = Form.useWatch("mode", form) || "missing";
+  const selected = (Form.useWatch("steps", form) || []) as string[];
+  const verifying = mode === "verify";
+  useEffect(() => {
+    if (schedule.data && form.getFieldValue("steps") === undefined) {
+      form.setFieldsValue({
+        steps: schedule.data.steps.includes("oss") ? ["oss"] : [],
+      });
+    }
+  }, [schedule.data, form]);
   async function create(values: Record<string, unknown>) {
     setBusy(true);
     try {
       const result = await api<{ id: number }>("/admin/runs", {
         method: "POST",
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, steps: values.steps ?? [] }),
       });
       message.success("任务已加入队列");
       setDetail(result.id);
@@ -680,6 +703,7 @@ function Scheduler() {
       />
       <Card title="手动抓取与补抓" className="admin-section">
         <Form
+          form={form}
           layout="vertical"
           initialValues={{
             mode: "missing",
@@ -687,6 +711,26 @@ function Scheduler() {
             regenerate: [],
             max_attempts: 3,
             republish: false,
+          }}
+          onValuesChange={(changed) => {
+            if (changed.mode === "verify") {
+              form.setFieldsValue({
+                steps: [],
+                regenerate: [],
+                publish: [],
+                republish: false,
+              });
+            } else if (changed.steps) {
+              const steps = (changed.steps as string[]).filter(
+                (step) => step !== "images" || changed.steps.includes("digest"),
+              );
+              form.setFieldsValue({
+                steps,
+                regenerate: (form.getFieldValue("regenerate") || []).filter(
+                  (step: string) => step === "download" || steps.includes(step),
+                ),
+              });
+            }
           }}
           onFinish={(values) => {
             if (
@@ -729,26 +773,76 @@ function Scheduler() {
               </Form.Item>
             </Col>
           </Row>
-          <Form.Item label="重新生成" name="regenerate">
+          <Form.Item
+            label="执行步骤"
+            name="steps"
+            extra="始终抓取报纸；未选择的后续步骤不会执行。"
+          >
             <Checkbox.Group
+              disabled={verifying}
               options={[
-                { value: "download", label: "重新下载" },
-                { value: "digest", label: "重新生成摘要" },
-                { value: "images", label: "重新生成图片" },
+                {
+                  value: "digest",
+                  label: "生成摘要",
+                  disabled: !schedule.data?.steps.includes("digest"),
+                },
+                {
+                  value: "images",
+                  label: "生成图片",
+                  disabled:
+                    !schedule.data?.steps.includes("images") ||
+                    !selected.includes("digest"),
+                },
+                {
+                  value: "oss",
+                  label: "上传 OSS",
+                  disabled: !schedule.data?.steps.includes("oss"),
+                },
               ]}
             />
           </Form.Item>
-          <Form.Item label="发布渠道（补抓默认不发布）" name="publish">
+          <Form.Item label="重新生成" name="regenerate">
             <Checkbox.Group
               options={[
-                { value: "email", label: "邮件" },
-                { value: "telegram", label: "Telegram" },
-                { value: "x", label: "X" },
+                { value: "download", label: "重新下载", disabled: verifying },
+                {
+                  value: "digest",
+                  label: "重新生成摘要",
+                  disabled: verifying || !selected.includes("digest"),
+                },
+                {
+                  value: "images",
+                  label: "重新生成图片",
+                  disabled: verifying || !selected.includes("images"),
+                },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item label="发布渠道" name="publish">
+            <Checkbox.Group
+              options={[
+                {
+                  value: "email",
+                  label: "邮件",
+                  disabled:
+                    verifying || !schedule.data?.channels.includes("email"),
+                },
+                {
+                  value: "telegram",
+                  label: "Telegram",
+                  disabled:
+                    verifying || !schedule.data?.channels.includes("telegram"),
+                },
+                {
+                  value: "x",
+                  label: "X",
+                  disabled: verifying || !schedule.data?.channels.includes("x"),
+                },
               ]}
             />
           </Form.Item>
           <Form.Item name="republish" valuePropName="checked">
-            <Checkbox>重新发布已成功渠道</Checkbox>
+            <Checkbox disabled={verifying}>重新发布已成功渠道</Checkbox>
           </Form.Item>
           <Button
             type="primary"

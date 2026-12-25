@@ -322,6 +322,137 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(steps['images'], 'failed')
             self.assertEqual(steps['email'], 'completed')
 
+    def test_archive_task_skips_ai_and_channels_with_global_features_on(self):
+        self.login()
+        config = Config()
+        config.digest.enabled = config.images.enabled = True
+        config.oss.enabled = True
+        worker = Worker(self.app.state.engine, self.sessions, config=config)
+        self.app.state.worker = worker
+        schedule = self.client.get('/api/admin/scheduler').json()
+        self.assertEqual(set(schedule['steps']), {'digest', 'images', 'oss'})
+        response = self.client.post('/api/admin/runs', json={
+            'date': str(self.date), 'steps': ['oss'], 'publish': [],
+        })
+        self.assertEqual(response.status_code, 201)
+        identifier = response.json()['id']
+        daily = SimpleNamespace(data=IssueData(date=str(self.date)))
+        with (
+            patch.object(worker, 'download', return_value=daily),
+            patch('backend.tasks.worker.generate_digest') as digest,
+            patch('backend.tasks.worker.generate_images') as images,
+            patch('backend.tasks.worker.oss.upload') as upload,
+            patch('backend.channels.email.send') as email_send,
+            patch('backend.channels.telegram.send') as telegram_send,
+            patch('backend.channels.x.send') as x_send,
+        ):
+            worker.tick(identifier)
+        upload.assert_called_once()
+        for method in (digest, images, email_send, telegram_send, x_send):
+            method.assert_not_called()
+        self.assertTrue(config.digest.enabled and config.images.enabled)
+        with self.sessions() as db:
+            self.assertEqual(db.get(Run, identifier).status, 'completed')
+            self.assertEqual(set(db.scalars(select(RunStep.name))),
+                             {'download', 'oss'})
+
+    def test_download_only_task_and_retry_keep_selected_steps(self):
+        self.login()
+        config = Config()
+        config.digest.enabled = config.images.enabled = True
+        config.oss.enabled = True
+        worker = Worker(self.app.state.engine, self.sessions, config=config)
+        self.app.state.worker = worker
+        daily = SimpleNamespace(data=IssueData(date=str(self.date)))
+        identifier = self.client.post('/api/admin/runs', json={
+            'date': str(self.date), 'steps': [],
+        }).json()['id']
+        with (
+            patch.object(worker, 'download', return_value=daily),
+            patch('backend.tasks.worker.generate_digest') as digest,
+            patch('backend.tasks.worker.generate_images') as images,
+            patch('backend.tasks.worker.oss.upload') as upload,
+        ):
+            worker.tick(identifier)
+            for method in (digest, images, upload):
+                method.assert_not_called()
+            failed = self.client.post('/api/admin/runs', json={
+                'date': str(self.date), 'steps': ['oss'], 'max_attempts': 1,
+            }).json()['id']
+            upload.side_effect = RuntimeError('temporary upload failure')
+            worker.tick(failed)
+            response = self.client.post(f'/api/admin/runs/{failed}/retry')
+            self.assertEqual(response.status_code, 201)
+            retry = response.json()['id']
+            upload.side_effect = None
+            worker.tick(retry)
+            digest.assert_not_called()
+            images.assert_not_called()
+        with self.sessions() as db:
+            self.assertEqual(db.get(Run, retry).options['steps'], ['oss'])
+            self.assertEqual(db.get(Run, retry).status, 'completed')
+            names = set(db.scalars(select(RunStep.name).where(
+                RunStep.run_id == identifier
+            )))
+            self.assertEqual(names, {'download'})
+
+    def test_digest_only_task_does_not_publish_stale_images(self):
+        config = Config()
+        config.digest.enabled = config.images.enabled = True
+        config.telegram.enabled = True
+        worker = Worker(self.app.state.engine, self.sessions, config=config)
+        identifier = create_run(self.sessions, self.date, options={
+            'steps': ['digest'], 'regenerate': ['digest'],
+            'publish': ['telegram'],
+        })
+        daily = SimpleNamespace(
+            data=IssueData(date=str(self.date), digest=DigestData()),
+            image_paths=[Path('old.png')],
+        )
+        with (
+            patch.object(worker, 'download', return_value=daily),
+            patch('backend.tasks.worker.generate_digest'),
+            patch.object(Repository, 'save_content'),
+            patch('backend.tasks.worker.generate_images') as images,
+            patch('backend.channels.telegram.send') as send,
+        ):
+            worker.tick(identifier)
+        images.assert_not_called()
+        send.assert_called_once()
+        self.assertEqual(daily.image_paths, [])
+
+    def test_task_steps_validate_dependencies_and_verify_mode(self):
+        self.login()
+        config = Config()
+        self.app.state.worker = SimpleNamespace(config=config)
+        response = self.client.post('/api/admin/runs', json={
+            'date': str(self.date), 'steps': ['oss'],
+        })
+        self.assertEqual(response.status_code, 400)
+        config.digest.enabled = config.images.enabled = True
+        config.oss.enabled = True
+        invalid = [
+            ({'steps': ['images']}, 400),
+            ({'steps': ['unknown']}, 422),
+            ({'steps': ['oss'], 'regenerate': ['images'],
+              'confirm': True}, 400),
+            ({'mode': 'verify', 'steps': ['oss']}, 400),
+            ({'mode': 'verify', 'publish': ['x']}, 400),
+            ({'publish': ['email']}, 400),
+        ]
+        for values, status in invalid:
+            with self.subTest(values=values):
+                response = self.client.post('/api/admin/runs', json={
+                    'date': str(self.date), **values,
+                })
+                self.assertEqual(response.status_code, status)
+        with self.sessions() as db:
+            self.assertEqual(db.scalars(select(Run)).all(), [])
+        response = self.client.post('/api/admin/runs', json={
+            'date': str(self.date), 'mode': 'verify', 'steps': [],
+        })
+        self.assertEqual(response.status_code, 201)
+
     def test_scheduler_has_minute_grace_and_coalesces(self):
         config = Config(cron_enabled=True)
         worker = Worker(self.app.state.engine, self.sessions, config=config)

@@ -53,10 +53,21 @@ npm --prefix frontend run dev
 
 服务运行时，通过任务管理页面提交任务、查看步骤日志、取消或重试。手动任务默认不发布，可选择生成内容和发布渠道；覆盖、重新生成或重新发布需要明确确认。发送结果不明时，先核对平台实际结果，再更新发布进度。
 
+手动任务可选择摘要、图片和 OSS 上传，抓取报纸始终执行。管理页面默认只选择已启用的 OSS 上传，不生成摘要或图片，也不发布。生成图片需同时选择摘要；重新生成的内容必须包含在所选步骤中。
+
+`POST /api/admin/runs` 的 `steps` 控制后续步骤：`["oss"]` 仅抓取并归档，`[]` 仅抓取，不传或传 `null` 时沿用全局配置。`publish` 独立选择发布渠道，默认 `[]`。例如补抓：
+
+```json
+{"date": "2023-01-01", "steps": ["oss"], "publish": []}
+```
+
+校验模式不允许选择生成、上传或发布；任务重试保留步骤选择。按日期顺序补抓时，等当前日期完成后再提交下一日，失败先处理当前任务。
+
 CLI 单次执行前需停止常驻服务，避免同时运行两个执行器：
 
 ```bash
 python -m backend run 2026-11-10
+python -m backend run 2023-01-01 --steps oss
 python -m backend run 2026-11-10 --publish email telegram x
 python -m backend run 2026-11-10 --replace --confirm
 ```

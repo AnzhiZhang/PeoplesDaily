@@ -26,7 +26,7 @@ from backend.storage import oss
 from backend.storage.local import IMAGE_NAMES
 from backend.storage.oss import create_bucket
 
-from .scheduler import ACTIVE, BEIJING, create_run, create_scheduler
+from .scheduler import ACTIVE, BEIJING, create_run, create_scheduler, task_steps
 
 logger = logging.getLogger(__name__)
 
@@ -449,6 +449,7 @@ class Worker:
             daily = self.download(run, log)
 
         try:
+            selected = task_steps(self.config, run.options)
             error = self.step(run, 'download', download)
             if error:
                 errors.append('download: ' + error)
@@ -482,6 +483,8 @@ class Worker:
                     ) and not self.completed(run, 'digest'):
                         daily.data.digest = None
                         daily.data.images.intro = None
+                    if daily.data.digest is None:
+                        daily.image_paths = []
                     generate_digest(self.config, daily)
                     self.repository.save_content(daily)
 
@@ -494,11 +497,11 @@ class Worker:
                     generate_images(self.config, daily)
                     self.repository.save_content(daily, images=True)
 
-                if self.config.digest.enabled:
+                if 'digest' in selected:
                     submit('digest', digest)
-                if self.config.images.enabled:
+                if 'images' in selected:
                     submit('images', images, ('digest',))
-                if self.config.oss.enabled:
+                if 'oss' in selected:
                     submit(
                         'oss',
                         lambda log: oss.upload(
@@ -509,7 +512,7 @@ class Worker:
                             and not self.completed(run, 'oss'),
                         ),
                     )
-                    if self.config.images.enabled:
+                    if 'images' in selected:
                         submit(
                             'oss_images',
                             lambda log: oss.upload(

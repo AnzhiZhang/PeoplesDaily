@@ -10,6 +10,24 @@ ACTIVE = ('queued', 'running', 'retry_wait')
 BEIJING = ZoneInfo('Asia/Shanghai')
 
 
+def task_steps(config, options):
+    names = {'digest': '摘要', 'images': '图片', 'oss': 'OSS 上传'}
+    enabled = {name for name in names if getattr(config, name).enabled}
+    requested = options.get('steps')
+    selected = enabled if requested is None else set(requested)
+    for name in selected:
+        if name not in names:
+            raise ValueError('未知的任务步骤')
+        if name not in enabled:
+            raise ValueError(f'{names[name]}功能未启用')
+    if 'images' in selected and 'digest' not in selected:
+        raise ValueError('生成图片需要同时选择摘要步骤')
+    for name in options.get('regenerate', []):
+        if name != 'download' and name not in selected:
+            raise ValueError('重新生成的内容必须包含在执行步骤中')
+    return selected
+
+
 def create_run(
     sessions,
     date,

@@ -10,7 +10,7 @@ from backend.config import Config
 from backend.db.models import Run, User
 from backend.db.session import create_database, utcnow
 from backend.services.accounts import passwords
-from backend.tasks.scheduler import create_run
+from backend.tasks.scheduler import create_run, task_steps
 from backend.tasks.worker import Worker
 
 
@@ -25,6 +25,7 @@ def main():
     run.add_argument(
         '--publish', choices=['email', 'telegram', 'x'], nargs='*', default=[]
     )
+    run.add_argument('--steps', choices=['digest', 'images', 'oss'], nargs='*')
     run.add_argument('--replace', action='store_true')
     run.add_argument('--confirm', action='store_true')
     create = commands.add_parser('create-user')
@@ -68,6 +69,10 @@ def main():
     engine, sessions = create_database()
     config = Config.load()
     config.cron_enabled = False
+    try:
+        task_steps(config, {'steps': args.steps})
+    except ValueError as error:
+        parser.error(str(error))
     worker = Worker(engine, sessions, config=config)
     try:
         worker.start(background=False)
@@ -75,7 +80,7 @@ def main():
             sessions,
             args.date,
             mode='replace' if args.replace else 'missing',
-            options={'publish': args.publish},
+            options={'publish': args.publish, 'steps': args.steps},
             max_attempts=1,
         )
         print(f'Run {identifier} queued')
