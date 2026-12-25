@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.1.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.0.0...v3.1.0) (2026-12-25)
+
+
+### Features
+
+* allow selecting steps for manual archive tasks ([2690219](https://github.com/AnzhiZhang/PeoplesDaily/commit/269021919cc018f532ebd123dfa0cca09459eac8))
+
+
+### Bug Fixes
+
+* avoid duplicate page numbers in issue headings ([6614a1d](https://github.com/AnzhiZhang/PeoplesDaily/commit/6614a1d33a1d4e6aeb1384644e0e27f6227716e0))
+* restore default OSS upload behavior ([456900c](https://github.com/AnzhiZhang/PeoplesDaily/commit/456900cb7cd478fd53c42f2f7e7538f12d778f63))
+* use recipient nicknames in email headers ([001c77a](https://github.com/AnzhiZhang/PeoplesDaily/commit/001c77a07404e277f96230d47197501f906caa30))
+
 ## [3.0.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.3...v3.0.0) (2026-12-25)
 
 
