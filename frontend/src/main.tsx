@@ -298,7 +298,7 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                   <section key={page.page_number}>
                     <Title level={4}>
                       第{String(page.page_number).padStart(2, "0")}版 ·{" "}
-                      {page.title}
+                      {page.title.replace(/^第\s*\d+\s*版\s*[:：]\s*/, "")}
                     </Title>
                     {page.articles.map((article) => (
                       <a
