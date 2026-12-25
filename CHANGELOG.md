@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.0.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.3...v3.0.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* Remove the main.py entry point, YAML configuration, and data.json/status.json persistence. Existing deployments must initialize the database, migrate historical content, recipient subscriptions and delivery state, and adopt the new environment configuration and application entry point.
+
+### Features
+
+* rebuild as a web-based newspaper archive ([10b18cb](https://github.com/AnzhiZhang/PeoplesDaily/commit/10b18cb11a0243685b8d1ab44ebd66c17bf4165b))
+
+
+### Bug Fixes
+
+* center commentary label text within its background ([1fce7ea](https://github.com/AnzhiZhang/PeoplesDaily/commit/1fce7ea8a6009115f1db91026a34c7a8662f3524))
+* wrap image text without broken punctuation or clipped words ([fa0e004](https://github.com/AnzhiZhang/PeoplesDaily/commit/fa0e004dd6e48c678a811698b17ff299f75a2ca7))
+
 ## [2.7.3](https://github.com/AnzhiZhang/PeoplesDaily/compare/v2.7.2...v2.7.3) (2026-12-12)
 
 
