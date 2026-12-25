@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+config
+data
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+.venv
+work
+tests
+backups

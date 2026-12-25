@@ -1,12 +1,26 @@
-pyyaml
+# Application
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
 pydantic
+python-dotenv>=1,<2
+
+# Database and accounts
+sqlalchemy>=2,<3
+alembic>=1,<2
+psycopg[binary]>=3,<4
+pwdlib[argon2]>=0.2,<1
+email-validator>=2,<3
+
+# Tasks and content
 apscheduler
-func-timeout
 requests
 beautifulsoup4
-pypdf[image]
+pypdf
+Pillow
+PyMuPDF
+openai
+
+# Storage and publishing
 oss2
 markdown2
 python-telegram-bot
-openai
-PyMuPDF

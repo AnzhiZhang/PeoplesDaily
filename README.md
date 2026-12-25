@@ -2,127 +2,80 @@
 
 > 每日自动获取人民日报电子版
 
-## 使用方式
+提供 PDF 存档、文章目录、摘要和图片，支持邮件、Telegram、X 发布，以及网页阅读、个人订阅和任务管理。
 
-### 简单使用
+## 启动服务
 
-```bash
-python main.py
-```
-
-文件将保存在 `./data` 目录。
-
-提供日期作为命令行参数可以获取指定日期的电子版。
+复制 [.env.example](.env.example) 为 `.env`，填写 PostgreSQL 数据库和所需服务配置。
 
 ```bash
-python main.py 2021-01-01
+pip install -r requirements.txt
+cp .env.example .env
 ```
 
-### 定时任务
+初始化数据库，创建管理员并启动后端：
 
-您还可以启动定时任务，每天自动获取电子版并发送邮件。在配置文件中启用 `cron_enabled` 后运行即可。
-
-## 配置
-
-配置文件位于 `config/config.yaml`，默认内容如下：
-
-```yaml
-cron_enabled: false
-debug: false
-digest:
-  enabled: false
-  base_url: ''
-  api_key: ''
-  model: ''
-images:
-  enabled: false
-oss:
-  enabled: false
-  access_key_id: ''
-  access_key_secret: ''
-  endpoint: ''
-  bucket_name: ''
-  is_cname: false
-  region: ''
-  pretty_endpoint: null
-email:
-  enabled: true
-  smtp_server: ''
-  smtp_port: 0
-  smtp_use_ssl: false
-  smtp_user: ''
-  smtp_password: ''
-  sender: ''
-  recipients: []
-  with_attachment: false
-  unsubscribe_address: null
-x:
-  enabled: false
-  username: ''
-  client_id: ''
-  client_secret: ''
-  refresh_token: ''
+```bash
+alembic upgrade head
+python -m backend create-user reader@example.com --admin
+python -m backend serve
 ```
 
-配置说明如下：
+本地开发时，在 `.env` 中设置 `CRON_ENABLED=false`，另开终端启动前端：
 
-| 参数 | 说明 |
-| --- | --- |
-| cron_enabled | 是否启用定时任务模式 |
-| debug | 是否输出调试日志 |
-| digest.enabled | 是否启用 AI 每日摘要 |
-| digest.base_url | OpenAI 兼容接口地址，如 `https://api.deepseek.com` |
-| digest.api_key | 接口密钥 |
-| digest.model | 模型名称，如 `deepseek-chat` |
-| images.enabled | 是否启用图片生成，需启用 digest.enabled |
-| oss.enabled | 是否启用 OSS 上传 |
-| oss.access_key_id | OSS Access Key ID |
-| oss.access_key_secret | OSS Access Key Secret |
-| oss.endpoint | OSS Endpoint |
-| oss.bucket_name | OSS Bucket Name |
-| oss.is_cname | OSS 是否使用自定义域名 |
-| oss.region | OSS Region |
-| oss.pretty_endpoint | OSS 自定义域名 |
-| email.enabled | 是否启用邮件发送 |
-| email.smtp_server | SMTP 服务器 |
-| email.smtp_port | SMTP 端口 |
-| email.smtp_use_ssl | 是否使用 SSL |
-| email.smtp_user | SMTP 用户名 |
-| email.smtp_password | SMTP 密码 |
-| email.sender | 发送者 |
-| email.recipients | 接收者列表 |
-| email.with_attachment | 是否发送附件 |
-| email.unsubscribe_address | 接收退订邮件的地址 |
-| x.enabled | 是否启用 X 渠道；启用后生成素材并直接发布 |
-| x.username | 可选：指定预期账号用户名，防止凭据指向其他账号 |
-| x.client_id | OAuth 2.0 Client ID，用于刷新 Token |
-| x.client_secret | OAuth 2.0 Client Secret；Web App / Automated App / Bot 类型需要 |
-| x.refresh_token | OAuth 2.0 Refresh Token，用于长期自动运行 |
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
 
-该模式下，可以通过标准输入使用以下命令：
+访问 `http://localhost:5173`。前端请求会代理到 `127.0.0.1:8000`。
 
-- `exit` 退出程序
-- `threads` 查看当前所有线程
-- `get YYYY-MM-DD` 获取指定日期
+## 配置与任务
 
-## Docker
+配置统一放在 `.env`，系统环境变量优先。摘要、图片、OSS 和发布渠道分别开启，具体配置项见示例文件。
 
-Docker 镜像发布在 Docker Hub 上，容器名为 `zhanganzhi/peoplesdaily`。
+服务默认每天北京时间 06:00 获取报纸，并通过已开启的渠道发布。设置 `CRON_ENABLED=false` 可关闭每日计划，管理页面仍可提交手动任务、查看日志和处理重试。
 
-使用以下命令拉取镜像：
+邮件收件人与订阅在数据库中管理。用户可通过个人页面修改账号资料和订阅；注册验证和重置密码使用 SMTP，不受日报邮件开关影响。
+
+报纸和任务记录保存在 PostgreSQL，PDF、ZIP、生成图片及 X 授权缓存保存在 `data/`，开启 OSS 后上传报纸与图片。
+
+## Docker 部署
+
+您可以从源码构建并通过 Compose 部署。先填写正式站点地址和各服务配置，再初始化数据库和管理员：
+
+```bash
+docker compose build
+docker compose run --rm peoplesdaily alembic upgrade head
+docker compose run --rm peoplesdaily python -m backend create-user reader@example.com --admin
+docker compose up -d
+```
+
+前端包含在镜像中，由后端统一提供服务。Compose 从 `.env` 注入配置，挂载 `data/`，默认监听宿主机 `127.0.0.1:8000`，可通过 `HTTP_PORT` 调整宿主机端口。
+
+Docker Hub 镜像名为 `zhanganzhi/peoplesdaily`，也可以直接拉取并运行：
 
 ```bash
 docker pull zhanganzhi/peoplesdaily
-```
-
-数据文件保存在 `/peoplesdaily/data`，配置文件保存在 `/peoplesdaily/config/config.yaml`。您可能希望挂载这两个目录以保留数据和配置。
-
-运行容器的示例命令如下：
-
-```bash
 docker run -d \
+  --env-file /path/to/local/.env \
+  -p 127.0.0.1:8000:8000 \
   -v /path/to/local/data:/peoplesdaily/data \
-  -v /path/to/local/config:/peoplesdaily/config \
   --name peoplesdaily \
   zhanganzhi/peoplesdaily
 ```
+
+首次使用镜像时，同样需要先完成数据库初始化。
+
+## 命令行
+
+单次执行前先停止常驻服务。指定日期获取报纸，或同时发布到选定渠道：
+
+```bash
+python -m backend run 2026-11-10
+python -m backend run 2026-11-10 --publish email telegram x
+```
+
+命令行默认不发布，文件保存在 `data/`。服务运行期间可直接通过管理页面执行任务。
+
+本地开发、历史导入和备份恢复见 [开发文档](docs/development.md)，模块分工见 [架构说明](docs/architecture.md)，业务与数据库设计见 [设计文档](docs/2026-11-10-digital-archive-design.md)。

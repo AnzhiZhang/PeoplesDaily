@@ -1,9 +1,25 @@
-# idea
+# IDE
 /.idea/
 
-# python
+# Python
 __pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
 
-# data
-/data/
+# Configuration
+.env
+.env.*
+!.env.example
 /config/
+
+# Local data
+/data/
+
+# Database backups
+/backups/
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
