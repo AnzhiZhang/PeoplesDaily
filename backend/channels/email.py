@@ -2,6 +2,7 @@ import os
 import smtplib
 import ssl
 from copy import deepcopy
+from email.headerregistry import Address
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -12,10 +13,14 @@ from backend.db.models import User
 from backend.exceptions import UnknownDelivery
 
 
-def send_mail(config, recipient, subject, body, attachment=None):
+def send_mail(
+    config, recipient, subject, body, attachment=None, recipient_name=None
+):
     message = EmailMessage()
     message['From'] = config.sender
-    message['To'] = recipient
+    message['To'] = Address(
+        display_name=recipient_name or '', addr_spec=recipient
+    )
     message['Subject'] = subject
     message.set_content(body)
     message.add_alternative(
@@ -70,6 +75,7 @@ def send(repository, config, daily, replace=False):
             ):
                 continue
             address = current.email
+            nickname = current.nickname
         recipients[key] = {'email': address, 'status': 'sending'}
         results = {'recipients': recipients}
         repository.save_publication(daily.date, 'email', 'sending', results)
@@ -89,6 +95,7 @@ def send(repository, config, daily, replace=False):
                 f'人民日报 {daily.date:%Y年%m月%d日} 星期{weekday}',
                 body,
                 daily.merged_pdf_path if config.email.with_attachment else None,
+                recipient_name=nickname,
             )
         except (
             smtplib.SMTPRecipientsRefused,

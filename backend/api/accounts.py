@@ -50,9 +50,9 @@ class VerifyEmail(BaseModel):
     token: str = Field(min_length=1, max_length=128)
 
 
-def notify(config, email, subject, body):
+def notify(config, email, subject, body, nickname=None):
     try:
-        send_mail(config, email, subject, body)
+        send_mail(config, email, subject, body, recipient_name=nickname)
     except Exception as error:
         logger.error('Account email failed: %s', type(error).__name__)
 
@@ -68,7 +68,9 @@ def accounts_mail_config(app):
     return config.email
 
 
-def queue_verification(tasks, config, email, token, public_url):
+def queue_verification(
+    tasks, config, email, token, public_url, nickname=None
+):
     link = (
         public_url.rstrip('/') + '/verify-email#' + urlencode({'token': token})
     )
@@ -78,6 +80,7 @@ def queue_verification(tasks, config, email, token, public_url):
         email,
         '验证账号邮箱',
         '请在 24 小时内打开链接验证邮箱：\n' + link,
+        nickname=nickname,
     )
 
 
@@ -115,7 +118,8 @@ def resend_verification(
         token = issue_email_token(db, user, 'verify')
         db.commit()
         queue_verification(
-            tasks, config, user.email, token, request.app.state.public_url
+            tasks, config, user.email, token, request.app.state.public_url,
+            user.nickname,
         )
     return {'ok': True}
 
@@ -159,6 +163,7 @@ def request_reset(
             user.email,
             '重置账号密码',
             '请在 30 分钟内打开链接重置密码：\n' + link,
+            nickname=user.nickname,
         )
     return {'ok': True}
 
@@ -204,6 +209,7 @@ def request_email(
         email,
         '确认修改邮箱',
         '请在 30 分钟内打开链接确认新邮箱：\n' + link,
+        nickname=user.nickname,
     )
     return {'ok': True}
 
