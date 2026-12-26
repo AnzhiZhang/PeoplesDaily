@@ -63,21 +63,42 @@ class Page:
     def get_page(self):
         # get html and pdf
         self.__html_url = get_page_html_url(self.__today, self.__page)
-        self.__html = requests.get(self.__html_url, timeout=30).content.decode(
-            'utf-8'
-        )
-        self.__soup = BeautifulSoup(self.__html, 'html.parser')
-        self.__title = self.__soup.find(
-            'p', attrs={'class': 'left ban'}
-        ).text.strip()
-        self.__pdf_url = self.__get_pdf_url()
+        response = requests.get(self.__html_url, timeout=30)
+        if (
+            response.status_code == 404
+            and self.__today.date < datetime.date(2024, 12, 1)
+        ):
+            html = requests.get(self.__today.home_url, timeout=30)
+            html.raise_for_status()
+            soup = BeautifulSoup(html.content, 'html.parser')
+            link = soup.find('a', href=os.path.basename(self.__html_url))
+            if link is None:
+                raise RuntimeError(f'Page {self.__page} navigation missing')
+            self.__title = '第' + link.get_text(strip=True)
+            self.__pdf_url = (
+                'http://paper.people.com.cn/rmrb/images/'
+                f'{self.__today.date:%Y-%m/%d}/{self.__page}/'
+                f'rmrb{self.__today.date:%Y%m%d}{self.__page}.pdf'
+            )
+            self.__articles = []
+            self.__today.logger.warning(
+                f'Page {self.__page} HTML HTTP 404; '
+                'using source PDF, article list unavailable'
+            )
+        else:
+            self.__html = response.content.decode('utf-8')
+            self.__soup = BeautifulSoup(self.__html, 'html.parser')
+            self.__title = self.__soup.find(
+                'p', attrs={'class': 'left ban'}
+            ).text.strip()
+            self.__pdf_url = self.__get_pdf_url()
+            self.__articles = self.__get_articles()
 
         # save pdf
+        pdf = requests.get(self.__pdf_url, timeout=120)
+        pdf.raise_for_status()
         with open(self.__path, 'wb') as f:
-            f.write(requests.get(self.__pdf_url, timeout=120).content)
-
-        # get articles
-        self.__articles = self.__get_articles()
+            f.write(pdf.content)
 
     def to_data(self) -> dict:
         return {

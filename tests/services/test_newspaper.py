@@ -65,7 +65,10 @@ class NewspaperTests(unittest.TestCase):
                 content = (
                     output.getvalue() if url.endswith('.pdf') else html.encode()
                 )
-                return SimpleNamespace(text=html, content=content)
+                return SimpleNamespace(
+                    text=html, content=content, status_code=200,
+                    raise_for_status=MagicMock(),
+                )
 
             with patch(
                 'backend.services.newspaper.requests.get', side_effect=response
@@ -79,3 +82,46 @@ class NewspaperTests(unittest.TestCase):
                 daily.data.pages['01']['articles'][0]['title'], '新闻'
             )
             self.assertFalse(list(Path(directory).rglob('*.json')))
+
+    def test_html_404_uses_source_pdf_without_changing_page_number(self):
+        with tempfile.TemporaryDirectory() as directory:
+            today = SimpleNamespace(
+                date=datetime.date(2023, 1, 18), year='2023', month='01',
+                day='18', dir_path=directory, logger=MagicMock(),
+                home_url='http://paper.test/home.htm',
+            )
+            writer = PdfWriter()
+            writer.add_blank_page(width=72, height=72)
+            output = io.BytesIO()
+            writer.write(output)
+            writer.close()
+            for title in ('16版：广告', '16版：国际'):
+                html = (
+                    '<a href="nbs.D110000renmrb_16.htm">'
+                    f'{title}</a>'
+                ).encode()
+                with self.subTest(title=title), patch(
+                    'backend.services.newspaper.requests.get',
+                    side_effect=[
+                        SimpleNamespace(status_code=404),
+                        SimpleNamespace(
+                            content=html, raise_for_status=MagicMock()
+                        ),
+                        SimpleNamespace(
+                            content=output.getvalue(),
+                            raise_for_status=MagicMock(),
+                        ),
+                    ],
+                ) as get:
+                    page = Page(today, '16')
+                    page.get_page()
+                    self.assertEqual(page.page, '16')
+                    self.assertEqual(page.title, '第' + title)
+                    self.assertEqual(page.articles, [])
+                    self.assertEqual(len(PdfReader(page.path).pages), 1)
+                    self.assertEqual(
+                        get.call_args_list[2].args[0],
+                        'http://paper.people.com.cn/rmrb/images/'
+                        '2023-01/18/16/rmrb2023011816.pdf',
+                    )
+            self.assertEqual(today.logger.warning.call_count, 2)
