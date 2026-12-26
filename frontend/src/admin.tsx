@@ -126,17 +126,19 @@ function useLoad<T>(path: string, interval = 0) {
     let active = true;
     const controller = new AbortController();
     setData(null);
-    api<T>(path, { signal: controller.signal })
-      .then((value) => {
-        if (active) {
-          setData(value);
-          setError("");
-        }
-      })
-      .catch((e) => {
-        if (active && e.name !== "AbortError") setError(e.message);
-      });
-    const timer = interval ? window.setInterval(reload, interval) : undefined;
+    const load = () =>
+      api<T>(path, { signal: controller.signal })
+        .then((value) => {
+          if (active) {
+            setData(value);
+            setError("");
+          }
+        })
+        .catch((e) => {
+          if (active && e.name !== "AbortError") setError(e.message);
+        });
+    load();
+    const timer = interval ? window.setInterval(load, interval) : undefined;
     return () => {
       active = false;
       controller.abort();
@@ -642,9 +644,12 @@ function Publications() {
 function Scheduler() {
   const { message, modal } = App.useApp();
   const [page, setPage] = useState(1);
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [status, setStatus] = useState<string>();
   const [detail, setDetail] = useState<number | null>(null);
   const { data, error, reload } = useLoad<{ total: number; items: Run[] }>(
-    `/admin/runs?offset=${(page - 1) * 20}&limit=20`,
+    `/admin/runs?offset=${(page - 1) * 20}&limit=20${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}${status ? `&status=${status}` : ""}`,
     5000,
   );
   const schedule = useLoad<{
@@ -861,6 +866,56 @@ function Scheduler() {
       </Card>
       {error && <Alert type="error" title={error} />}
       <Card title="执行记录" className="admin-section">
+        <Space wrap className="archive-filter">
+          <Input
+            type="date"
+            aria-label="报纸开始日期"
+            value={start}
+            onChange={(e) => {
+              setPage(1);
+              setStart(e.target.value);
+            }}
+          />
+          <Text>至</Text>
+          <Input
+            type="date"
+            aria-label="报纸结束日期"
+            value={end}
+            onChange={(e) => {
+              setPage(1);
+              setEnd(e.target.value);
+            }}
+          />
+          <Select
+            aria-label="执行状态"
+            placeholder="全部状态"
+            allowClear
+            value={status}
+            style={{ minWidth: 140 }}
+            options={[
+              "queued",
+              "running",
+              "retry_wait",
+              "completed",
+              "failed",
+              "cancelled",
+            ].map((value) => ({ value, label: statusNames[value] }))}
+            onChange={(value) => {
+              setPage(1);
+              setStatus(value);
+            }}
+          />
+          <Button
+            onClick={() => {
+              setPage(1);
+              setStart("");
+              setEnd("");
+              setStatus(undefined);
+            }}
+          >
+            清除筛选
+          </Button>
+        </Space>
         <Table
           rowKey="id"
           loading={!data}
@@ -869,6 +924,7 @@ function Scheduler() {
           pagination={{
             current: page,
             pageSize: 20,
+            showSizeChanger: false,
             total: data?.total,
             onChange: setPage,
           }}

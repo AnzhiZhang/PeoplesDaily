@@ -214,22 +214,38 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
         </a>
       </div>
       <Tabs
+        defaultActiveKey="toc"
         items={[
-          ...(data.has_pdf
-            ? [
-                {
-                  key: "pdf",
-                  label: "报纸阅读",
-                  children: (
-                    <iframe
-                      className="pdf-viewer"
-                      title={`${data.date} 人民日报`}
-                      src={`/api/issues/${date}/pdf`}
-                    />
-                  ),
-                },
-              ]
-            : []),
+          {
+            key: "toc",
+            label: "版面目录",
+            children: (
+              <div className="toc">
+                {data.pages.map((page) => (
+                  <section key={page.page_number}>
+                    <Title level={4}>
+                      第{String(page.page_number).padStart(2, "0")}版 ·{" "}
+                      {page.title.replace(/^第\s*\d+\s*版\s*[:：]\s*/, "")}
+                    </Title>
+                    {!page.articles.length && (
+                      <Text type="secondary">暂无文章目录</Text>
+                    )}
+                    {page.articles.map((article) => (
+                      <a
+                        key={article.id}
+                        href={article.html_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {article.title}
+                        <span>↗</span>
+                      </a>
+                    ))}
+                  </section>
+                ))}
+              </div>
+            ),
+          },
           ...(data.digest
             ? [
                 {
@@ -289,33 +305,6 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                 },
               ]
             : []),
-          {
-            key: "toc",
-            label: "版面目录",
-            children: (
-              <div className="toc">
-                {data.pages.map((page) => (
-                  <section key={page.page_number}>
-                    <Title level={4}>
-                      第{String(page.page_number).padStart(2, "0")}版 ·{" "}
-                      {page.title.replace(/^第\s*\d+\s*版\s*[:：]\s*/, "")}
-                    </Title>
-                    {page.articles.map((article) => (
-                      <a
-                        key={article.id}
-                        href={article.html_url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {article.title}
-                        <span>↗</span>
-                      </a>
-                    ))}
-                  </section>
-                ))}
-              </div>
-            ),
-          },
           ...(images.length
             ? [
                 {
@@ -339,6 +328,21 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                         />
                       ))}
                     </div>
+                  ),
+                },
+              ]
+            : []),
+          ...(data.has_pdf
+            ? [
+                {
+                  key: "pdf",
+                  label: "报纸阅读",
+                  children: (
+                    <iframe
+                      className="pdf-viewer"
+                      title={`${data.date} 人民日报`}
+                      src={`/api/issues/${date}/pdf`}
+                    />
                   ),
                 },
               ]

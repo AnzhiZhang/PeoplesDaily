@@ -245,6 +245,61 @@ class WorkflowTests(unittest.TestCase):
                 factory.return_value.start.assert_called_once()
             factory.return_value.close.assert_called_once()
 
+    def test_run_filters_include_boundaries_and_filtered_pagination(self):
+        self.login()
+        with self.sessions.begin() as db:
+            for day, status in (
+                (9, 'failed'), (10, 'failed'), (10, 'completed'),
+                (11, 'failed'), (12, 'queued'),
+            ):
+                db.add(Run(
+                    date=self.date.replace(day=day),
+                    trigger_type='manual',
+                    status=status,
+                    max_attempts=3,
+                ))
+        params = {
+            'start': '2026-11-10', 'end': '2026-11-11',
+            'status': 'failed', 'limit': 1,
+        }
+        response = self.client.get('/api/admin/runs', params=params)
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result['total'], 2)
+        self.assertEqual(len(result['items']), 1)
+        self.assertEqual(result['items'][0]['date'], '2026-11-11')
+        self.assertEqual(result['items'][0]['status'], 'failed')
+        params['offset'] = 1
+        result = self.client.get('/api/admin/runs', params=params).json()
+        self.assertEqual(result['total'], 2)
+        self.assertEqual(result['items'][0]['date'], '2026-11-10')
+        self.assertEqual(
+            self.client.get('/api/admin/runs').json()['total'], 5
+        )
+        for params, total in (
+            ({'start': '2026-11-11'}, 2),
+            ({'end': '2026-11-10'}, 3),
+            ({'status': 'completed'}, 1),
+            ({'status': 'cancelled'}, 0),
+        ):
+            with self.subTest(params=params):
+                result = self.client.get(
+                    '/api/admin/runs', params=params
+                ).json()
+                self.assertEqual(result['total'], total)
+                self.assertEqual(len(result['items']), total)
+
+    def test_run_filters_reject_invalid_dates_and_status(self):
+        self.login()
+        for params in (
+            {'start': '2026-11-11', 'end': '2026-11-10'},
+            {'start': 'invalid'},
+            {'status': 'sent'},
+        ):
+            with self.subTest(params=params):
+                response = self.client.get('/api/admin/runs', params=params)
+                self.assertEqual(response.status_code, 422)
+
     def test_task_conflict_cancel_and_admin_permissions(self):
         self.assertEqual(
             self.client.get('/api/admin/dashboard').status_code, 401

@@ -133,13 +133,31 @@ def scheduler(
 def runs(
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
+    start: datetime.date | None = None,
+    end: datetime.date | None = None,
+    status: Literal[
+        'queued', 'running', 'retry_wait', 'completed', 'failed', 'cancelled'
+    ] | None = None,
     db=Depends(session),
 ):
+    if start and end and start > end:
+        raise HTTPException(422, '起始日期不能晚于结束日期')
+    conditions = []
+    if start:
+        conditions.append(Run.date >= start)
+    if end:
+        conditions.append(Run.date <= end)
+    if status:
+        conditions.append(Run.status == status)
     rows = db.scalars(
-        select(Run).order_by(Run.id.desc()).offset(offset).limit(limit)
+        select(Run)
+        .where(*conditions)
+        .order_by(Run.id.desc())
+        .offset(offset)
+        .limit(limit)
     )
     return {
-        'total': db.scalar(select(func.count(Run.id))),
+        'total': db.scalar(select(func.count(Run.id)).where(*conditions)),
         'items': [
             fields(
                 run,
