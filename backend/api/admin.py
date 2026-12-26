@@ -249,8 +249,8 @@ def retry(request: Request, identifier: int, db=Depends(session)):
     run = db.get(Run, identifier)
     if not run:
         raise HTTPException(404)
-    if run.status in ACTIVE:
-        raise HTTPException(409, '任务仍在运行或等待中')
+    if run.status not in ('failed', 'cancelled'):
+        raise HTTPException(409, '只有失败或已取消的任务可以重试')
     try:
         new_id = create_run(
             request.app.state.sessions,

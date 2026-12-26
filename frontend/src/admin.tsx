@@ -13,6 +13,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Row,
   Select,
   Skeleton,
@@ -881,17 +882,25 @@ function Scheduler() {
                 <Space>
                   <Button onClick={() => setDetail(run.id)}>详情</Button>
                   {["queued", "running", "retry_wait"].includes(run.status) ? (
-                    <Button onClick={() => void action(run.id, "cancel")}>
-                      取消
-                    </Button>
-                  ) : (
-                    <Button
-                      disabled={!schedule.data}
-                      onClick={() => void action(run.id, "retry")}
+                    <Popconfirm
+                      title="确认取消此任务？"
+                      onConfirm={() => action(run.id, "cancel")}
+                      okText="确认取消"
+                      cancelText="返回"
                     >
-                      重试
-                    </Button>
-                  )}
+                      <Button>取消</Button>
+                    </Popconfirm>
+                  ) : ["failed", "cancelled"].includes(run.status) ? (
+                    <Popconfirm
+                      title="确认重试此任务？"
+                      description="将按原任务配置创建新的执行任务。"
+                      onConfirm={() => action(run.id, "retry")}
+                      okText="确认重试"
+                      cancelText="返回"
+                    >
+                      <Button disabled={!schedule.data}>重试</Button>
+                    </Popconfirm>
+                  ) : null}
                 </Space>
               ),
             },

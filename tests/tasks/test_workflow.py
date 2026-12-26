@@ -374,6 +374,10 @@ class WorkflowTests(unittest.TestCase):
             patch('backend.tasks.worker.oss.upload') as upload,
         ):
             worker.tick(identifier)
+            response = self.client.post(
+                f'/api/admin/runs/{identifier}/retry'
+            )
+            self.assertEqual(response.status_code, 409)
             for method in (digest, images, upload):
                 method.assert_not_called()
             failed = self.client.post('/api/admin/runs', json={
