@@ -77,6 +77,18 @@ class WorkflowTests(unittest.TestCase):
                 )
             )
 
+    def test_health_reports_worker_recovery(self):
+        worker = Worker(self.app.state.engine, self.sessions)
+        self.app.state.worker = worker
+        worker.lock_lost.set()
+        response = self.client.get('/api/health')
+        self.assertEqual(response.status_code, 503)
+        worker.lock_lost.clear()
+        worker.thread = SimpleNamespace(is_alive=lambda: True)
+        self.assertEqual(self.client.get('/api/health').status_code, 200)
+        worker.stop.set()
+        self.assertEqual(self.client.get('/api/health').status_code, 503)
+
     def login(self, admin=True):
         self.client.post(
             '/api/auth/login',
@@ -214,6 +226,8 @@ class WorkflowTests(unittest.TestCase):
     def test_service_always_starts_worker_with_cron_disabled(self):
         with patch('backend.tasks.worker.Worker') as factory:
             factory.return_value.config = Config(cron_enabled=False)
+            factory.return_value.stop.is_set.return_value = False
+            factory.return_value.lock_lost.is_set.return_value = False
             with TestClient(self.app) as client:
                 client.headers.update(self.client.headers)
                 client.post('/api/auth/login', json={

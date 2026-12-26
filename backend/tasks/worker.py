@@ -74,6 +74,8 @@ class Worker:
         self.scheduler = None
         self.lock_connection = None
         self.lock_engine = None
+        self.lock_guard = threading.RLock()
+        self.lock_lost = threading.Event()
 
     def start(self, background=True):
         self.config = self.config or Config.load()
@@ -82,13 +84,7 @@ class Worker:
                 self.engine.url.render_as_string(hide_password=False),
                 direct=True,
             )
-            self.lock_connection = self.lock_engine.connect()
-            locked = self.lock_connection.execute(
-                text('SELECT pg_try_advisory_lock(734810201)')
-            ).scalar_one()
-            self.lock_connection.commit()
-            if not locked:
-                self.lock_connection.close()
+            if not self.acquire_lock():
                 self.lock_engine.dispose()
                 raise RuntimeError('Another archive worker is already running')
         self.recover()
@@ -112,6 +108,9 @@ class Worker:
                 self.lock_connection.execute(
                     text('SELECT pg_advisory_unlock(734810201)')
                 )
+            except Exception:
+                self.lock_connection.invalidate()
+                logger.warning('Worker lock connection unavailable at shutdown')
             finally:
                 self.lock_connection.close()
         if self.lock_engine:
@@ -163,14 +162,36 @@ class Worker:
         except ValueError:
             pass
 
-    def heartbeat(self):
-        if self.lock_connection:
+    def acquire_lock(self):
+        with self.lock_guard:
+            connection = self.lock_engine.connect()
             try:
-                self.lock_connection.execute(text('SELECT 1'))
-                self.lock_connection.commit()
+                locked = connection.execute(
+                    text('SELECT pg_try_advisory_lock(734810201)')
+                ).scalar_one()
+                connection.commit()
+                if not locked:
+                    connection.close()
+                    return False
             except Exception:
-                self.stop.set()
-                logger.error('Worker database lock connection lost; stopping')
+                connection.invalidate()
+                connection.close()
+                raise
+            self.lock_connection = connection
+            return True
+
+    def heartbeat(self):
+        with self.lock_guard:
+            if self.lock_connection and not self.lock_lost.is_set():
+                try:
+                    self.lock_connection.execute(text('SELECT 1'))
+                    self.lock_connection.commit()
+                except Exception:
+                    self.lock_lost.set()
+                    logger.exception(
+                        'Worker database lock connection lost; pausing queue'
+                    )
+            if self.lock_lost.is_set():
                 return
         if self.run_id is not None:
             with self.sessions.begin() as db:
@@ -181,9 +202,26 @@ class Worker:
     def loop(self):
         while not self.stop.is_set():
             try:
+                if self.lock_lost.is_set():
+                    with self.lock_guard:
+                        if self.lock_connection is not None:
+                            self.lock_connection.invalidate()
+                            self.lock_connection.close()
+                            self.lock_connection = None
+                        if not self.acquire_lock():
+                            logger.warning(
+                                'Worker lock held elsewhere; retrying in 30s'
+                            )
+                            self.stop.wait(30)
+                            continue
+                        self.recover()
+                        self.lock_lost.clear()
+                        logger.info('Worker database lock restored; resuming')
                 self.tick()
             except Exception:
                 logger.exception('Archive queue processing failed')
+                if self.lock_lost.is_set():
+                    self.stop.wait(30)
             self.stop.wait(2)
 
     def tick(self, identifier=None):

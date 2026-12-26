@@ -92,6 +92,15 @@ def create_app(database_url=None, cdn_url=None, public_url=None):
     @app.get('/api/health')
     def health(database=Depends(session)):
         database.execute(select(1))
+        worker = getattr(app.state, 'worker', None)
+        if worker is not None and hasattr(worker, 'lock_lost'):
+            if (
+                worker.stop.is_set()
+                or worker.lock_lost.is_set()
+                or worker.thread is None
+                or not worker.thread.is_alive()
+            ):
+                return JSONResponse({'status': 'worker unavailable'}, 503)
         return {'status': 'ok'}
 
     app.state.public_url = public_url
