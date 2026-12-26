@@ -1,6 +1,6 @@
 services:
   peoplesdaily:
-    build: .
+    image: zhanganzhi/peoplesdaily:latest
     restart: unless-stopped
     env_file: .env
     ports:

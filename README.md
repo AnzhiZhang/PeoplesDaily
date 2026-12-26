@@ -42,10 +42,10 @@ npm --prefix frontend run dev
 
 ## Docker 部署
 
-您可以从源码构建并通过 Compose 部署。先填写正式站点地址和各服务配置，再初始化数据库和管理员：
+通过 Compose 部署。先填写 `.env` 中的正式站点地址、数据库和各服务配置。首次部署到空数据库时，初始化数据库并创建管理员：
 
 ```bash
-docker compose build
+docker compose pull
 docker compose run --rm peoplesdaily alembic upgrade head
 docker compose run --rm peoplesdaily python -m backend create-user reader@example.com --admin
 docker compose up -d
@@ -65,7 +65,14 @@ docker run -d \
   zhanganzhi/peoplesdaily
 ```
 
-首次使用镜像时，同样需要先完成数据库初始化。
+日常更新：
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+仅当新版本包含尚未应用的数据库迁移时，才需要在启动前执行 `docker compose run --rm peoplesdaily alembic upgrade head`。数据库结构已是最新版本时无需执行，也无需重复创建管理员。
 
 ## 命令行
 

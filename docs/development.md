@@ -4,36 +4,9 @@
 
 ## 本地开发
 
-使用 Python 3.12 或更新版本，前端构建环境参考 Dockerfile 中的 Node.js 22。
+安装与启动步骤见 [README](../README.md#启动服务)。使用 Python 3.12 或更新版本，前端构建环境参考 Dockerfile 中的 Node.js 22。
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-填写数据库与所需服务配置。本地开发使用以下站点和调度设置：
-
-```dotenv
-SITE_ORIGIN=http://localhost:5173
-CRON_ENABLED=false
-```
-
-初始化数据库，创建管理员并启动后端：
-
-```bash
-alembic upgrade head
-python -m backend create-user reader@example.com --admin
-python -m backend serve
-```
-
-管理员命令会交互式询问密码。另开终端启动前端：
-
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run dev
-```
-
-访问 `http://localhost:5173`。Vite 将 API 请求代理到 `127.0.0.1:8000`，`SITE_ORIGIN` 需与浏览器实际访问的协议、域名和端口一致。
+本地设置 `SITE_ORIGIN=http://localhost:5173`、`CRON_ENABLED=false`。`SITE_ORIGIN` 需与浏览器实际访问的协议、域名和端口一致。创建管理员时，命令会交互式询问密码。
 
 ## 配置与账号
 
@@ -49,7 +22,7 @@ npm --prefix frontend run dev
 
 ## 任务与发布
 
-执行器随服务启动，`CRON_ENABLED` 仅控制每日北京时间 06:00 的自动任务。关闭每日计划后，手动任务和失败重试仍会处理。调度允许迟到 15 分钟，并合并积压触发。
+执行器随服务启动，调度允许迟到 15 分钟，并合并积压触发。关闭每日计划后，失败重试仍会处理。
 
 服务运行时，通过任务管理页面提交任务、查看步骤日志、取消或重试。手动任务默认不发布，可选择生成内容和发布渠道；覆盖、重新生成或重新发布需要明确确认。发送结果不明时，先核对平台实际结果，再更新发布进度。
 
@@ -66,9 +39,7 @@ npm --prefix frontend run dev
 CLI 单次执行前需停止常驻服务，避免同时运行两个执行器：
 
 ```bash
-python -m backend run 2026-11-10
 python -m backend run 2023-01-01 --steps oss
-python -m backend run 2026-11-10 --publish email telegram x
 python -m backend run 2026-11-10 --replace --confirm
 ```
 
@@ -76,20 +47,11 @@ python -m backend run 2026-11-10 --replace --confirm
 
 `LOCAL_RETENTION_DAYS=0` 表示不清理本地文件。启用清理后，只删除已远端存档且没有活动任务日期的可重建 PDF、ZIP 和图片缓存；X 授权缓存仍需持久化保存。
 
-## Docker 部署
+## 部署细节
 
-配置正式 HTTPS 站点地址、数据库和外部服务，并完成历史数据导入后启动：
+部署与更新命令见 [README](../README.md#docker-部署)。正式环境配置 HTTPS 站点地址，通过反向代理访问 Compose 绑定的本地端口；容器内部端口保持 8000。反向代理的可信 IP 填入 `FORWARDED_ALLOW_IPS`，确保访问日志记录正确的客户端地址。
 
-```bash
-docker compose build
-docker compose run --rm peoplesdaily alembic upgrade head
-docker compose run --rm peoplesdaily python -m backend create-user reader@example.com --admin
-docker compose up -d
-```
-
-前端构建进镜像，由 FastAPI 提供页面与 API，运行时不需要 Node.js。Compose 挂载 `data/`，监听宿主机 `127.0.0.1:${HTTP_PORT}`，端口默认 8000，可在 `.env` 中修改 `HTTP_PORT`，修改后执行 `docker compose up -d`。容器内部保持 8000，通过 HTTPS 反向代理对外提供服务。生产环境保持 `CRON_ENABLED=true`。
-
-反向代理部署时，在 `FORWARDED_ALLOW_IPS` 中填写可信代理 IP，确保访问日志记录正确的客户端地址。本地配置、数据、备份和依赖缓存排除在镜像构建上下文外。
+镜像已包含前端构建结果，运行时不需要 Node.js。本地配置、数据、备份和依赖缓存排除在镜像构建上下文外。
 
 ## 历史数据导入
 
