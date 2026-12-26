@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.1.1](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.1.0...v3.1.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* confirm task actions and restrict retries to unsuccessful runs ([fee03a2](https://github.com/AnzhiZhang/PeoplesDaily/commit/fee03a207c2e859bfde9f85eb891cb6792f36002))
+* require confirmation before creating any task ([193d58d](https://github.com/AnzhiZhang/PeoplesDaily/commit/193d58dbb997487a56a02f77a9159e65474baabb))
+
 ## [3.1.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.0.0...v3.1.0) (2026-12-25)
 
 
