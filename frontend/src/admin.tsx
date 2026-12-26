@@ -734,17 +734,21 @@ function Scheduler() {
             }
           }}
           onFinish={(values) => {
-            if (
+            const replacing =
               values.mode === "replace" ||
-              values.regenerate.length ||
-              values.republish
-            ) {
-              modal.confirm({
-                title: "确认重新生成、覆盖或重新发布？",
-                content: "已成功的结果可能被替换；重新发布可能产生新消息。",
-                onOk: () => create({ ...values, confirm: true }),
-              });
-            } else void create(values);
+              values.regenerate.length > 0 ||
+              values.republish;
+            modal.confirm({
+              title: `确认创建 ${values.date} 的任务？`,
+              content: replacing
+                ? "已成功的结果可能被替换；重新发布可能产生新消息。"
+                : values.publish.length
+                  ? "任务将按所选步骤执行，并向选中的渠道发布。"
+                  : "任务将按所选步骤执行，不发布渠道消息。",
+              okText: "确认创建",
+              cancelText: "取消",
+              onOk: () => create({ ...values, confirm: true }),
+            });
           }}
         >
           <Row gutter={20}>
