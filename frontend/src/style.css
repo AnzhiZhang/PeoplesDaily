@@ -27,7 +27,7 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 24px max(24px, calc((100vw - 1200px) / 2));
+  padding: 24px max(24px, calc((100% - 1440px) / 2 + 24px));
   gap: 24px;
 }
 .brand {
@@ -50,7 +50,7 @@ nav {
   flex-wrap: wrap;
 }
 main {
-  max-width: 1200px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: 40px 24px;
   min-height: 75vh;
@@ -210,7 +210,7 @@ main {
 }
 @media (max-width: 600px) {
   header {
-    padding: 18px 20px;
+    padding: 18px 16px;
     align-items: flex-start;
     flex-direction: column;
     gap: 16px;
@@ -302,7 +302,6 @@ main {
 }
 
 main:has(.admin-nav) {
-  max-width: 1440px;
   padding-top: 28px;
 }
 .insights {
