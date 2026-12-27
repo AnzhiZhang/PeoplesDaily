@@ -1,25 +1,20 @@
-# IDE
+# editor
 /.idea/
 
-# Python
+# python
 __pycache__/
 *.py[cod]
-.venv/
 .pytest_cache/
 .ruff_cache/
 
-# Configuration
+# environment
 .env
 .env.*
 !.env.example
-/config/
 
-# Local data
-/data/
-
-# Database backups
-/backups/
-
-# Frontend
+# frontend
 /frontend/node_modules/
 /frontend/dist/
+
+# runtime data
+/data/
