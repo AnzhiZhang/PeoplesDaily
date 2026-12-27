@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.3.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.2.0...v3.3.0) (2026-12-27)
+
+
+### Features
+
+* add authenticated email unsubscribe page ([b6bee0a](https://github.com/AnzhiZhang/PeoplesDaily/commit/b6bee0a41e4d9ec9ed9f0d2a061cefe38f07a159))
+* add shared signed access to private archive files ([fb55604](https://github.com/AnzhiZhang/PeoplesDaily/commit/fb55604777507b65a799f592c503c22cfd91935d))
+* browse archived issues in a monthly calendar ([ef76393](https://github.com/AnzhiZhang/PeoplesDaily/commit/ef763939a12c7dbfb73bd7205b2bb038c036df91))
+* cache frontend API data with TanStack Query ([d18035a](https://github.com/AnzhiZhang/PeoplesDaily/commit/d18035a97cb1e8ef4814ddf2a52bab784ddbb08b))
+* expand dashboard and archive analytics ([6f289bc](https://github.com/AnzhiZhang/PeoplesDaily/commit/6f289bc7f65aea58a0e92a2bb32a07c639a721ab))
+
+
+### Bug Fixes
+
+* align page widths across the site ([25a575c](https://github.com/AnzhiZhang/PeoplesDaily/commit/25a575ca145d8c241c8e71c57017804f5470e71d))
+* handle PostgreSQL numeric sums in analytics ([fb1e636](https://github.com/AnzhiZhang/PeoplesDaily/commit/fb1e636e1f8e61c7795c97d50f19cbd4e932b23d))
+* link daily emails to archive detail pages ([ae56402](https://github.com/AnzhiZhang/PeoplesDaily/commit/ae564020ce0b31e667f63576ffc99244c1a72aab))
+* use permanent PDF reading links in daily emails ([f641d8a](https://github.com/AnzhiZhang/PeoplesDaily/commit/f641d8ad13eb313b808725c00fcb92a25d681023))
+
 ## [3.2.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.1.1...v3.2.0) (2026-12-27)
 
 
