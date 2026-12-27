@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.2](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.1...v3.3.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* identify files in access log details ([c66bfc3](https://github.com/AnzhiZhang/PeoplesDaily/commit/c66bfc3d5a6bcf1fd7d415e6fe9eb65a4bd26118))
+* preserve analytics while applying cost parameters ([1a882be](https://github.com/AnzhiZhang/PeoplesDaily/commit/1a882be2056d0bda57430d500ba13ca6d4b6031e))
+
 ## [3.3.1](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.0...v3.3.1) (2026-12-27)
 
 
