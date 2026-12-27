@@ -49,7 +49,7 @@ python -m backend run 2026-11-10 --replace --confirm
 
 ## 部署细节
 
-部署与更新命令见 [README](../README.md#docker-部署)。正式环境配置 HTTPS 站点地址，通过反向代理访问 Compose 绑定的本地端口；容器内部端口保持 8000。反向代理的可信 IP 填入 `FORWARDED_ALLOW_IPS`，确保访问日志记录正确的客户端地址。
+部署与更新命令见 [README](../README.md#docker-部署)。正式环境配置 HTTPS 站点地址，通过反向代理访问 Compose 绑定的本地端口；容器内部端口保持 8000。可信代理通过 `.env` 的 `FORWARDED_ALLOW_IPS` 配置；示例包含回环与 172.16～172.31 私有地址，仅适用于代理来源可信、应用端口不公开的部署。修改后需重建容器生效。
 
 镜像已包含前端构建结果，运行时不需要 Node.js。本地配置、数据、备份和依赖缓存排除在镜像构建上下文外。
 
