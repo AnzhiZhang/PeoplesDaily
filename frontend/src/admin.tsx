@@ -207,7 +207,7 @@ function Dashboard() {
             },
             { title: "版数", dataIndex: "page_count" },
             {
-              title: "文件登记",
+              title: "存档文件",
               render: (_, item) => (
                 <Tag color={item.complete ? "green" : "orange"}>
                   {item.complete ? "完整" : `缺少或异常 ${item.missing} 项`}
@@ -1162,7 +1162,7 @@ export function IssueFiles({ date }: { date: string }) {
         <Alert
           type={data.complete ? "success" : "warning"}
           title={
-            data.complete ? "文件登记完整" : `缺少或异常 ${data.missing} 项`
+            data.complete ? "存档文件齐全" : `缺少或异常 ${data.missing} 项`
           }
           description={
             "远端完整性可在任务管理页面创建校验任务。" +
@@ -1179,12 +1179,12 @@ export function IssueFiles({ date }: { date: string }) {
         columns={[
           { title: "文件", dataIndex: "label" },
           {
-            title: "登记状态",
+            title: "状态",
             dataIndex: "state",
             render: (state: string) => (
               <Tag color={state === "registered" ? "green" : "orange"}>
                 {
-                  { registered: "已登记", missing: "缺少", invalid: "异常" }[
+                  { registered: "正常", missing: "缺少", invalid: "异常" }[
                     state
                   ]
                 }
@@ -1192,7 +1192,7 @@ export function IssueFiles({ date }: { date: string }) {
             ),
           },
           {
-            title: "对象位置",
+            title: "存储路径",
             dataIndex: "object_key",
             render: (v) => v || "—",
           },

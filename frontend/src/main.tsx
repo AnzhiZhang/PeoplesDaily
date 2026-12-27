@@ -9,6 +9,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import {
   Alert,
@@ -17,10 +18,10 @@ import {
   Card,
   Col,
   ConfigProvider,
+  DatePicker,
   Empty,
   Form,
   Input,
-  Pagination,
   Row,
   Skeleton,
   Space,
@@ -29,6 +30,8 @@ import {
   Typography,
 } from "antd";
 import zhCN from "antd/locale/zh_CN";
+import dayjs from "dayjs";
+import "dayjs/locale/zh-cn";
 import "./style.css";
 import { api, ApiError } from "./api";
 import { apiQuery, clearSession, queryClient } from "./queries";
@@ -48,6 +51,8 @@ const Admin = lazy(() =>
 const IssueFiles = lazy(() =>
   import("./admin").then((module) => ({ default: module.IssueFiles })),
 );
+
+dayjs.locale("zh-cn");
 
 const { Title, Text } = Typography;
 type User = {
@@ -76,15 +81,31 @@ type Detail = Issue & {
 };
 
 function Archive() {
-  const [page, setPage] = useState(1);
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  const [search, setSearch] = useSearchParams();
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const today = new Date().toLocaleDateString("sv-SE", {
+    timeZone: "Asia/Shanghai",
+  });
+  const currentMonth = today.slice(0, 7);
+  const requested = search.get("month") ?? currentMonth;
+  const month = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(requested)
+    ? requested
+    : currentMonth;
+  const first = dayjs(`${month}-01`);
+  const end = first.endOf("month").format("YYYY-MM-DD");
+  const offset = (first.day() + 6) % 7;
+  const days = first.daysInMonth();
+  const cells = Math.ceil((offset + days) / 7) * 7;
   const { data, error } = useQuery({
     ...apiQuery<{ total: number; items: Issue[] }>(
-      `/issues?offset=${(page - 1) * 12}&limit=12${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}`,
+      `/issues?start=${month}-01&end=${end}&limit=31`,
     ),
     staleTime: 10 * 60_000,
   });
+  const issues = new Map(data?.items.map((issue) => [issue.date, issue]));
+  function changeMonth(amount: number) {
+    setSearch({ month: first.add(amount, "month").format("YYYY-MM") });
+  }
   return (
     <>
       <div className="page-heading">
@@ -94,76 +115,106 @@ function Archive() {
           <Text>按日期查阅人民日报版面与文章目录</Text>
         </div>
       </div>
-      <Space wrap className="archive-filter">
-        <Input
-          type="date"
-          aria-label="开始日期"
-          value={start}
-          onChange={(e) => {
-            setPage(1);
-            setStart(e.target.value);
-          }}
-        />
-        <Text>至</Text>
-        <Input
-          type="date"
-          aria-label="结束日期"
-          value={end}
-          onChange={(e) => {
-            setPage(1);
-            setEnd(e.target.value);
-          }}
-        />
-        <Button
-          onClick={() => {
-            setStart("");
-            setEnd("");
-            setPage(1);
-          }}
-        >
-          清除筛选
-        </Button>
-      </Space>
-      {error ? (
-        <Alert type="error" title={error.message} showIcon />
-      ) : !data ? (
-        <Skeleton active />
-      ) : (
-        <>
-          {!data.items.length ? (
-            <Empty description="暂无存档" />
-          ) : (
-            <Row gutter={[24, 24]}>
-              {data.items.map((issue) => (
-                <Col xs={24} sm={12} lg={8} key={issue.date}>
-                  <Card className="issue-card">
-                    <div className="issue-date">
-                      <span>{issue.date.slice(0, 7)}</span>
-                      <strong>{issue.date.slice(8)}</strong>
-                    </div>
-                    <Title level={3}>{issue.date}</Title>
-                    <Text>
-                      {issue.page_count} 版 ·{" "}
-                      {issue.has_pdf ? "PDF 已存档" : "目录已存档"}
-                    </Text>
-                    <div className="issue-actions">
-                      <Link to={`/archive/${issue.date}`}>查看当期 →</Link>
-                    </div>
-                  </Card>
-                </Col>
+      <section className="archive-calendar" aria-label="报纸存档日历">
+        <div className="calendar-toolbar">
+          <div>
+            <Title level={2}>
+              {month.slice(0, 4)}年{Number(month.slice(5))}月
+            </Title>
+          </div>
+          <div className="calendar-controls">
+            <Button onClick={() => changeMonth(-1)}>上一月</Button>
+            <DatePicker
+              picker="month"
+              open={monthPickerOpen}
+              onOpenChange={setMonthPickerOpen}
+              aria-label="选择月份"
+              value={dayjs(`${month}-01`)}
+              format="YYYY年MM月"
+              allowClear={false}
+              inputReadOnly
+              renderExtraFooter={() => (
+                <Button
+                  type="link"
+                  block
+                  onClick={() => {
+                    setSearch({ month: currentMonth });
+                    setMonthPickerOpen(false);
+                  }}
+                >
+                  本月
+                </Button>
+              )}
+              onChange={(value) => {
+                if (value) setSearch({ month: value.format("YYYY-MM") });
+              }}
+            />
+            <Button
+              onClick={() => changeMonth(1)}
+              disabled={month >= currentMonth}
+            >
+              下一月
+            </Button>
+          </div>
+        </div>
+        {error ? (
+          <Alert type="error" title={error.message} showIcon />
+        ) : !data ? (
+          <Skeleton active />
+        ) : (
+          <>
+            <div className="calendar-weekdays" aria-hidden="true">
+              {["一", "二", "三", "四", "五", "六", "日"].map((day) => (
+                <span key={day}>周{day}</span>
               ))}
-            </Row>
-          )}
-          <Pagination
-            current={page}
-            total={data.total}
-            pageSize={12}
-            showSizeChanger={false}
-            onChange={setPage}
-            style={{ marginTop: 32 }}
-          />
-        </>
-      )}
+            </div>
+            <ol className="calendar-grid">
+              {Array.from({ length: cells }, (_, index) => {
+                const day = index - offset + 1;
+                if (day < 1 || day > days) {
+                  return <li key={index} aria-hidden="true" />;
+                }
+                const date = `${month}-${String(day).padStart(2, "0")}`;
+                const issue = issues.get(date);
+                const future = date > today;
+                const className =
+                  "calendar-day" +
+                  (issue ? " available" : " unavailable") +
+                  (date === today ? " today" : "");
+                const content = (
+                  <>
+                    <span className="calendar-date">{day}</span>
+                    <span className="calendar-status">
+                      {issue ? `${issue.page_count} 版` : future ? "—" : "暂无"}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={index}>
+                    {issue ? (
+                      <Link
+                        to={`/archive/${date}`}
+                        className={className}
+                        aria-label={`${date}，${issue.page_count} 版，${issue.has_pdf ? "PDF 已存档" : "目录已存档"}，查看当期`}
+                        aria-current={date === today ? "date" : undefined}
+                      >
+                        {content}
+                      </Link>
+                    ) : (
+                      <div
+                        className={className}
+                        aria-label={`${date}，${future ? "未来日期" : "暂无存档"}`}
+                      >
+                        {content}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        )}
+      </section>
     </>
   );
 }
@@ -185,7 +236,7 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
   if (!data) return <Skeleton active />;
   return (
     <>
-      <Link to="/">← 返回存档</Link>
+      <Link to={`/?month=${data.date.slice(0, 7)}`}>← 返回存档</Link>
       <div className="page-heading">
         <div>
           <Title level={1}>{data.date}</Title>
@@ -274,19 +325,6 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                 },
               ]
             : []),
-          ...(isAdmin && date
-            ? [
-                {
-                  key: "files",
-                  label: "文件登记",
-                  children: (
-                    <Suspense fallback={<Skeleton active />}>
-                      <IssueFiles date={date} />
-                    </Suspense>
-                  ),
-                },
-              ]
-            : []),
           ...(images.length
             ? [
                 {
@@ -325,6 +363,19 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                       title={`${data.date} 人民日报`}
                       src={`/api/issues/${date}/pdf`}
                     />
+                  ),
+                },
+              ]
+            : []),
+          ...(isAdmin && date
+            ? [
+                {
+                  key: "files",
+                  label: "存档文件",
+                  children: (
+                    <Suspense fallback={<Skeleton active />}>
+                      <IssueFiles date={date} />
+                    </Suspense>
                   ),
                 },
               ]

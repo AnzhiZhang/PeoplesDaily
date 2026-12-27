@@ -71,28 +71,98 @@ main {
   margin: 8px 0 12px !important;
   font-size: 32px !important;
 }
-.issue-card {
-  border: 1px solid #e5e2de !important;
-  box-shadow: 0 3px 12px #26262605;
+.archive-calendar {
+  border: 1px solid #e5e2de;
+  border-top: 3px solid #b91c1c;
+  border-radius: 6px;
+  padding: 28px;
+  background: #fff;
 }
-.issue-date {
-  border-top: 2px solid #b91c1c;
-  background: #faf8f5;
+.calendar-toolbar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 24px;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 24px;
+}
+.calendar-toolbar h2 {
+  margin: 0 !important;
+}
+.calendar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.calendar-controls .ant-picker {
+  width: 180px;
+}
+.calendar-weekdays,
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.calendar-weekdays {
+  padding: 0 0 12px;
   color: #666;
+  text-align: center;
+  font-size: 13px;
 }
-.issue-date strong {
-  font-size: 54px;
+.calendar-weekdays span:nth-child(n + 6) {
+  color: #a63830;
+}
+.calendar-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.calendar-day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 112px;
+  height: 100%;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.calendar-day.available {
+  border-color: #e5e2de;
+  color: #262626;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.calendar-day.available:hover {
+  border-color: #b91c1c;
+  background: #fff5f3;
+}
+.calendar-day.unavailable {
+  color: #767676;
+  background: #f7f6f4;
+}
+.calendar-date {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  width: 30px;
+  height: 30px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+}
+.calendar-day.today .calendar-date {
+  border-radius: 50%;
+  background: #b91c1c;
+  color: #fff;
+}
+.calendar-status {
+  font-size: 13px;
+}
+.calendar-day.available .calendar-status {
   color: #b91c1c;
-  line-height: 1.1;
-}
-.issue-actions {
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid #eee;
+  font-weight: 500;
 }
 .pdf-viewer {
   width: 100%;
@@ -187,4 +257,42 @@ main {
 
 .verification-notice {
   margin-bottom: 24px;
+}
+
+@media (max-width: 600px) {
+  .archive-calendar {
+    padding: 16px 10px;
+  }
+  .calendar-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .calendar-controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .calendar-controls .ant-picker {
+    width: 100%;
+  }
+  .calendar-weekdays,
+  .calendar-grid {
+    gap: 4px;
+  }
+  .calendar-day {
+    min-height: 76px;
+    padding: 8px 2px;
+    align-items: center;
+    gap: 6px;
+  }
+  .calendar-date {
+    align-self: center;
+    width: 26px;
+    height: 26px;
+    font-size: 17px;
+  }
+  .calendar-status {
+    font-size: 11px;
+  }
 }
