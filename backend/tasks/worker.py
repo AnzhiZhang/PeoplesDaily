@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import requests
 from pypdf import PdfReader
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from backend.channels import email, telegram, x
 from backend.config import Config
@@ -26,7 +26,14 @@ from backend.storage import oss
 from backend.storage.local import IMAGE_NAMES
 from backend.storage.oss import create_bucket
 
-from .scheduler import ACTIVE, BEIJING, create_run, create_scheduler, task_steps
+from .scheduler import (
+    ACTIVE,
+    BEIJING,
+    create_run,
+    create_scheduler,
+    queue_signal,
+    task_steps,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +83,9 @@ class Worker:
         self.lock_engine = None
         self.lock_guard = threading.RLock()
         self.lock_lost = threading.Event()
+        self.queue_path = queue_signal(sessions)
+        self.next_check = utcnow()
+        self.queue_version = None
 
     def start(self, background=True):
         self.config = self.config or Config.load()
@@ -103,16 +113,7 @@ class Worker:
             self.scheduler.shutdown(wait=True)
         if self.thread:
             self.thread.join()
-        if self.lock_connection and not self.lock_connection.closed:
-            try:
-                self.lock_connection.execute(
-                    text('SELECT pg_advisory_unlock(734810201)')
-                )
-            except Exception:
-                self.lock_connection.invalidate()
-                logger.warning('Worker lock connection unavailable at shutdown')
-            finally:
-                self.lock_connection.close()
+        self.release_lock()
         if self.lock_engine:
             self.lock_engine.dispose()
 
@@ -180,6 +181,35 @@ class Worker:
             self.lock_connection = connection
             return True
 
+    def release_lock(self):
+        with self.lock_guard:
+            connection = self.lock_connection
+            self.lock_connection = None
+            if connection is None:
+                return
+            try:
+                if self.lock_lost.is_set():
+                    connection.invalidate()
+                elif not connection.closed:
+                    connection.execute(
+                        text('SELECT pg_advisory_unlock(734810201)')
+                    )
+                    connection.commit()
+            except Exception:
+                connection.invalidate()
+                logger.warning('Worker lock connection unavailable at release')
+            finally:
+                connection.close()
+
+    def next_retry(self):
+        with self.sessions() as db:
+            value = db.scalar(
+                select(func.min(Run.retry_at)).where(Run.status == 'retry_wait')
+            )
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=datetime.UTC)
+        return value
+
     def heartbeat(self):
         with self.lock_guard:
             if self.lock_connection and not self.lock_lost.is_set():
@@ -202,26 +232,48 @@ class Worker:
     def loop(self):
         while not self.stop.is_set():
             try:
-                if self.lock_lost.is_set():
-                    with self.lock_guard:
-                        if self.lock_connection is not None:
-                            self.lock_connection.invalidate()
-                            self.lock_connection.close()
-                            self.lock_connection = None
-                        if not self.acquire_lock():
-                            logger.warning(
-                                'Worker lock held elsewhere; retrying in 30s'
-                            )
-                            self.stop.wait(30)
-                            continue
-                        self.recover()
-                        self.lock_lost.clear()
+                version = self.queue_path.stat().st_mtime_ns
+            except FileNotFoundError:
+                version = None
+            due = self.next_check is not None and utcnow() >= self.next_check
+            if not due and version == self.queue_version:
+                self.stop.wait(2)
+                continue
+            # Snapshot before querying: a concurrent enqueue will wake us again.
+            self.queue_version = version
+            try:
+                if self.lock_engine and (
+                    self.lock_connection is None or self.lock_lost.is_set()
+                ):
+                    self.release_lock()
+                    if not self.acquire_lock():
+                        self.lock_lost.set()
+                        logger.warning(
+                            'Worker lock held elsewhere; retrying in 30s'
+                        )
+                        self.next_check = utcnow() + datetime.timedelta(
+                            seconds=30
+                        )
+                        continue
+                    self.recover()
+                    if self.lock_lost.is_set():
                         logger.info('Worker database lock restored; resuming')
-                self.tick()
+                    self.lock_lost.clear()
+                while not self.stop.is_set() and self.tick():
+                    if self.lock_lost.is_set():
+                        raise RuntimeError('Worker lock connection lost')
+                self.next_check = (
+                    self.next_retry() if not self.stop.is_set() else None
+                )
             except Exception:
+                if self.lock_engine:
+                    self.lock_lost.set()
                 logger.exception('Archive queue processing failed')
+                self.next_check = utcnow() + datetime.timedelta(seconds=30)
+            finally:
+                self.release_lock()
                 if self.lock_lost.is_set():
-                    self.stop.wait(30)
+                    self.next_check = utcnow() + datetime.timedelta(seconds=30)
             self.stop.wait(2)
 
     def tick(self, identifier=None):
@@ -240,16 +292,16 @@ class Worker:
                 .with_for_update(skip_locked=True)
             )
             if run is None:
-                return
+                return False
             if run.cancel_requested_at:
                 run.status = 'cancelled'
                 run.finished_at = utcnow()
-                return
+                return True
             if run.attempts >= run.max_attempts:
                 run.status = 'failed'
                 run.error = 'Maximum attempts reached'
                 run.finished_at = utcnow()
-                return
+                return True
             run.status = 'running'
             run.attempts += 1
             run.started_at = run.started_at or utcnow()
@@ -259,11 +311,16 @@ class Worker:
             self.execute(run)
         finally:
             self.run_id = None
+        return True
 
     def boundary(self, run_id):
         with self.sessions() as db:
             run = db.get(Run, run_id)
-            if self.stop.is_set() or run.cancel_requested_at:
+            if (
+                self.stop.is_set()
+                or self.lock_lost.is_set()
+                or run.cancel_requested_at
+            ):
                 raise Cancelled()
 
     def step(self, run, name, function):
@@ -600,8 +657,16 @@ class Worker:
         except Cancelled:
             with self.sessions.begin() as db:
                 current = db.get(Run, run.id)
-                current.status = 'queued' if self.stop.is_set() else 'cancelled'
-                current.finished_at = None if self.stop.is_set() else utcnow()
+                current.status = (
+                    'queued'
+                    if self.stop.is_set() or self.lock_lost.is_set()
+                    else 'cancelled'
+                )
+                current.finished_at = (
+                    None
+                    if self.stop.is_set() or self.lock_lost.is_set()
+                    else utcnow()
+                )
             return
         except Exception as error:
             errors.append('task: ' + type(error).__name__)

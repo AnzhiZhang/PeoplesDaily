@@ -6,13 +6,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
 
 from backend.api import accounts, admin, auth, issues
-from backend.api.dependencies import session
 from backend.config import Config, load_environment
 from backend.db.session import create_database
 from backend.exceptions import AccountError
@@ -90,8 +88,7 @@ def create_app(database_url=None, cdn_url=None, public_url=None):
         return response
 
     @app.get('/api/health')
-    def health(database=Depends(session)):
-        database.execute(select(1))
+    def health():
         worker = getattr(app.state, 'worker', None)
         if worker is not None and hasattr(worker, 'lock_lost'):
             if (

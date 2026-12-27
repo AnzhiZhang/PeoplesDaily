@@ -1,4 +1,7 @@
 import datetime
+import hashlib
+import tempfile
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -26,6 +29,13 @@ def task_steps(config, options):
         if name != 'download' and name not in selected:
             raise ValueError('重新生成的内容必须包含在执行步骤中')
     return selected
+
+
+def queue_signal(sessions):
+    # Shared by API and scripts in the same container, without database polling.
+    identity = str(sessions.kw['bind'].url).replace('-pooler.', '.')
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return Path(tempfile.gettempdir()) / f'peoplesdaily-queue-{digest}'
 
 
 def create_run(
@@ -61,7 +71,10 @@ def create_run(
         )
         db.add(run)
         db.flush()
-        return run.id
+        identifier = run.id
+    # Notify only after commit, so the worker cannot miss an uncommitted run.
+    queue_signal(sessions).touch()
+    return identifier
 
 
 def create_scheduler(heartbeat, enqueue, enabled):

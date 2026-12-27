@@ -89,6 +89,14 @@ class WorkflowTests(unittest.TestCase):
         worker.stop.set()
         self.assertEqual(self.client.get('/api/health').status_code, 503)
 
+    def test_health_check_does_not_wake_database(self):
+        with patch.object(self.app.state.engine, 'connect') as connect:
+            for _ in range(3):
+                self.assertEqual(
+                    self.client.get('/api/health').status_code, 200
+                )
+        connect.assert_not_called()
+
     def login(self, admin=True):
         self.client.post(
             '/api/auth/login',

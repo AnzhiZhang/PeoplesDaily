@@ -2,11 +2,14 @@ import unittest
 from unittest.mock import Mock
 
 from backend.tasks.worker import Worker
+from backend.db.session import utcnow
 
 
 class WorkerRecoveryTests(unittest.TestCase):
     def setUp(self):
-        self.worker = Worker(Mock(), Mock())
+        sessions = Mock()
+        sessions.kw = {'bind': Mock(url='postgresql://test/worker')}
+        self.worker = Worker(Mock(), sessions)
         self.worker.lock_engine = Mock()
 
     def test_disconnect_pauses_without_stopping_worker(self):
@@ -46,7 +49,8 @@ class WorkerRecoveryTests(unittest.TestCase):
 
         def wait(seconds):
             waits.append(seconds)
-            if waits.count(30) == 2:
+            self.worker.next_check = utcnow()
+            if self.worker.acquire_lock.call_count == 2:
                 self.worker.stop.set()
 
         self.worker.stop.wait = wait
