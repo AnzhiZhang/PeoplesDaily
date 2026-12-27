@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.2.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.1.1...v3.2.0) (2026-12-27)
+
+
+### Features
+
+* improve issue navigation and filter execution history ([29ded3b](https://github.com/AnzhiZhang/PeoplesDaily/commit/29ded3b3bf7bb7214b067056fdc6ad4c60a91edd))
+
+
+### Bug Fixes
+
+* recover worker after database lock connection loss ([f21ef79](https://github.com/AnzhiZhang/PeoplesDaily/commit/f21ef793dc5cbb21875989af6e264497866d7655))
+* save Telegram delivery once per attempt ([3c6ecb0](https://github.com/AnzhiZhang/PeoplesDaily/commit/3c6ecb08cf30dd42a8cce255782710f74ac91789))
+* show a fallback for untitled articles ([e91bfe7](https://github.com/AnzhiZhang/PeoplesDaily/commit/e91bfe73cd994953e00e41418cd238dc15e2021c))
+* skip completed email publications on rerun ([9dc1cdc](https://github.com/AnzhiZhang/PeoplesDaily/commit/9dc1cdc7f1af2183898456c9a184cfdc07fe2743))
+
 ## [3.1.1](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.1.0...v3.1.1) (2026-12-26)
 
 
