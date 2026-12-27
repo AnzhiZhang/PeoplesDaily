@@ -1,3 +1,12 @@
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
 const errorMessages: Record<string, string> = {
   "Invalid request origin": "请求来源无效，请刷新页面后重试",
   "Not Found": "请求的内容不存在",
@@ -27,10 +36,11 @@ export async function api<T>(
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(
+    throw new ApiError(
       typeof body.detail === "string"
         ? errorMessages[body.detail] || body.detail
         : "请求失败，请稍后再试",
+      response.status,
     );
   }
   return response.json();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { Column, Line } from "@ant-design/charts";
 import {
@@ -25,6 +25,8 @@ import {
   Typography,
 } from "antd";
 import { api } from "./api";
+import { useQuery } from "@tanstack/react-query";
+import { apiQuery, queryClient } from "./queries";
 
 const { Title, Text, Paragraph } = Typography;
 const statusNames: Record<string, string> = {
@@ -111,46 +113,12 @@ type Summary = {
   limitations: string[];
 };
 
-function useLoad<T>(path: string, interval = 0) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState("");
-  const reload = useCallback(async () => {
-    try {
-      setData(await api<T>(path));
-      setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, [path]);
-  useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-    setData(null);
-    const load = () =>
-      api<T>(path, { signal: controller.signal })
-        .then((value) => {
-          if (active) {
-            setData(value);
-            setError("");
-          }
-        })
-        .catch((e) => {
-          if (active && e.name !== "AbortError") setError(e.message);
-        });
-    load();
-    const timer = interval ? window.setInterval(load, interval) : undefined;
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [path, interval, reload]);
-  return { data, error, reload, setData };
-}
-
 function Dashboard() {
-  const { data, error } = useLoad<Summary>("/admin/dashboard", 30000);
-  if (error) return <Alert type="error" title={error} />;
+  const { data, error } = useQuery({
+    ...apiQuery<Summary>("/admin/dashboard"),
+    refetchInterval: 30_000,
+  });
+  if (error) return <Alert type="error" title={error.message} />;
   if (!data) return <Skeleton active />;
   return (
     <>
@@ -276,10 +244,12 @@ function Dashboard() {
 function Analytics() {
   const [days, setDays] = useState(30);
   const [storageDays, setStorageDays] = useState(30);
-  const { data, error } = useLoad<Summary>(
-    `/admin/analytics?days=${days}&storage_days=${storageDays}`,
+  const { data, error } = useQuery(
+    apiQuery<Summary>(
+      `/admin/analytics?days=${days}&storage_days=${storageDays}`,
+    ),
   );
-  if (error) return <Alert type="error" title={error} />;
+  if (error) return <Alert type="error" title={error.message} />;
   return (
     <>
       <div className="page-heading">
@@ -468,8 +438,27 @@ type Step = {
 type RunDetail = Run & { steps: Step[] };
 
 function TaskDetail({ id }: { id: number }) {
-  const { data, error } = useLoad<RunDetail>(`/admin/runs/${id}`, 5000);
-  if (error) return <Alert type="error" title={error} />;
+  const { data, error } = useQuery({
+    ...apiQuery<RunDetail>(`/admin/runs/${id}`),
+    refetchInterval: (query) =>
+      query.state.data &&
+      ["queued", "running", "retry_wait"].includes(query.state.data.status)
+        ? 5000
+        : false,
+  });
+  useEffect(() => {
+    if (data && ["completed", "failed", "cancelled"].includes(data.status)) {
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          String(query.queryKey[0]).startsWith("/issues") ||
+          String(query.queryKey[0]).startsWith("/admin/issues") ||
+          ["/admin/dashboard", "/admin/analytics"].includes(
+            String(query.queryKey[0]),
+          ),
+      });
+    }
+  }, [data?.status, data?.date]);
+  if (error) return <Alert type="error" title={error.message} />;
   if (!data) return <Skeleton active />;
   return (
     <>
@@ -514,14 +503,17 @@ function TaskDetail({ id }: { id: number }) {
 function Publications() {
   const { message, modal } = App.useApp();
   const [date, setDate] = useState("");
-  const [records, setRecords] = useState<
-    { channel: string; status: string; results: Record<string, unknown> }[]
-  >([]);
+  const { data: records, refetch } = useQuery({
+    ...apiQuery<
+      { channel: string; status: string; results: Record<string, unknown> }[]
+    >(`/admin/issues/${date}/publications`),
+    enabled: false,
+  });
   const [edit, setEdit] = useState<string | null>(null);
   const [form] = Form.useForm();
   async function load() {
     try {
-      setRecords(await api(`/admin/issues/${date}/publications`));
+      await refetch({ throwOnError: true });
     } catch (e) {
       message.error((e as Error).message);
     }
@@ -532,7 +524,10 @@ function Publications() {
         <Input
           type="date"
           value={date}
-          onChange={(e) => setDate(e.target.value)}
+          onChange={(e) => {
+            setDate(e.target.value);
+            setEdit(null);
+          }}
         />
         <Button disabled={!date} onClick={load}>
           查询
@@ -540,7 +535,7 @@ function Publications() {
       </Space>
       <Table
         rowKey="channel"
-        dataSource={records}
+        dataSource={records ?? []}
         pagination={false}
         columns={[
           {
@@ -611,6 +606,10 @@ function Publications() {
                     },
                   );
                   setEdit(null);
+                  void queryClient.invalidateQueries({
+                    predicate: (query) =>
+                      String(query.queryKey[0]).startsWith("/admin/runs"),
+                  });
                   await load();
                   message.success("已更新核对结果");
                 } catch (e) {
@@ -648,15 +647,24 @@ function Scheduler() {
   const [end, setEnd] = useState("");
   const [status, setStatus] = useState<string>();
   const [detail, setDetail] = useState<number | null>(null);
-  const { data, error, reload } = useLoad<{ total: number; items: Run[] }>(
-    `/admin/runs?offset=${(page - 1) * 20}&limit=20${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}${status ? `&status=${status}` : ""}`,
-    5000,
+  const { data, error } = useQuery({
+    ...apiQuery<{ total: number; items: Run[] }>(
+      `/admin/runs?offset=${(page - 1) * 20}&limit=20${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}${status ? `&status=${status}` : ""}`,
+    ),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((run) =>
+        ["queued", "running", "retry_wait"].includes(run.status),
+      )
+        ? 5000
+        : 30_000,
+  });
+  const schedule = useQuery(
+    apiQuery<{
+      schedule_enabled: boolean;
+      steps: string[];
+      channels: string[];
+    }>("/admin/scheduler"),
   );
-  const schedule = useLoad<{
-    schedule_enabled: boolean;
-    steps: string[];
-    channels: string[];
-  }>("/admin/scheduler");
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
   const mode = Form.useWatch("mode", form) || "missing";
@@ -678,7 +686,13 @@ function Scheduler() {
       });
       message.success("任务已加入队列");
       setDetail(result.id);
-      await reload();
+      await queryClient.invalidateQueries({
+        predicate: (query) =>
+          String(query.queryKey[0]).startsWith("/admin/runs") ||
+          ["/admin/dashboard", "/admin/analytics"].includes(
+            String(query.queryKey[0]),
+          ),
+      });
     } catch (e) {
       message.error((e as Error).message);
     } finally {
@@ -688,7 +702,13 @@ function Scheduler() {
   async function action(id: number, name: string) {
     try {
       await api(`/admin/runs/${id}/${name}`, { method: "POST" });
-      await reload();
+      await queryClient.invalidateQueries({
+        predicate: (query) =>
+          String(query.queryKey[0]).startsWith("/admin/runs") ||
+          ["/admin/dashboard", "/admin/analytics"].includes(
+            String(query.queryKey[0]),
+          ),
+      });
     } catch (e) {
       message.error((e as Error).message);
     }
@@ -699,7 +719,7 @@ function Scheduler() {
       <Alert
         type={schedule.error ? "error" : "info"}
         title={
-          schedule.error ||
+          schedule.error?.message ||
           (!schedule.data
             ? "正在读取任务计划"
             : schedule.data.schedule_enabled
@@ -864,7 +884,7 @@ function Scheduler() {
           </Button>
         </Form>
       </Card>
-      {error && <Alert type="error" title={error} />}
+      {error && <Alert type="error" title={error.message} />}
       <Card title="执行记录" className="admin-section">
         <Space wrap className="archive-filter">
           <Input
@@ -994,8 +1014,9 @@ function Users() {
   const { message } = App.useApp();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const { data, error, setData } = useLoad<{ total: number; items: Account[] }>(
-    `/admin/users?offset=${(page - 1) * 20}&limit=20&search=${encodeURIComponent(search)}`,
+  const path = `/admin/users?offset=${(page - 1) * 20}&limit=20&search=${encodeURIComponent(search)}`;
+  const { data, error } = useQuery(
+    apiQuery<{ total: number; items: Account[] }>(path),
   );
   async function update(account: Account, key: keyof Account, value: boolean) {
     try {
@@ -1003,7 +1024,9 @@ function Users() {
         method: "PATCH",
         body: JSON.stringify({ ...account, [key]: value }),
       });
-      setData(
+      await queryClient.cancelQueries({ queryKey: ["/admin/users"] });
+      queryClient.setQueriesData<{ total: number; items: Account[] }>(
+        { queryKey: ["/admin/users"] },
         (previous) =>
           previous && {
             ...previous,
@@ -1012,6 +1035,16 @@ function Users() {
             ),
           },
       );
+      await queryClient.cancelQueries({ queryKey: ["/me"] });
+      queryClient.setQueryData<{ id: number } | null>(["/me"], (current) =>
+        current?.id === changed.id ? changed : current,
+      );
+      await queryClient.invalidateQueries({
+        predicate: (query) =>
+          ["/admin/dashboard", "/admin/analytics"].includes(
+            String(query.queryKey[0]),
+          ),
+      });
     } catch (e) {
       message.error((e as Error).message);
     }
@@ -1030,7 +1063,7 @@ function Users() {
           style={{ maxWidth: 320 }}
         />
       </div>
-      {error && <Alert type="error" title={error} />}
+      {error && <Alert type="error" title={error.message} />}
       <Card>
         <Table
           rowKey="id"
@@ -1106,21 +1139,23 @@ export function Admin() {
 }
 
 export function IssueFiles({ date }: { date: string }) {
-  const { data, error } = useLoad<{
-    complete: boolean;
-    missing: number;
-    images_enabled: boolean;
-    unreferenced: { id: number; object_key: string }[];
-    items: {
-      role: string;
-      label: string;
-      state: string;
-      object_key: string | null;
-      size_bytes: number | null;
-      storage_class: string | null;
-    }[];
-  }>(`/admin/issues/${date}/files`);
-  if (error) return <Alert type="error" title={error} />;
+  const { data, error } = useQuery(
+    apiQuery<{
+      complete: boolean;
+      missing: number;
+      images_enabled: boolean;
+      unreferenced: { id: number; object_key: string }[];
+      items: {
+        role: string;
+        label: string;
+        state: string;
+        object_key: string | null;
+        size_bytes: number | null;
+        storage_class: string | null;
+      }[];
+    }>(`/admin/issues/${date}/files`),
+  );
+  if (error) return <Alert type="error" title={error.message} />;
   return (
     <>
       {data && (
@@ -1189,22 +1224,24 @@ export function IssueFiles({ date }: { date: string }) {
 
 function AccessLogs() {
   const [page, setPage] = useState(1);
-  const { data, error } = useLoad<{
-    total: number;
-    items: {
-      id: number;
-      accessed_at: string;
-      date: string;
-      email: string | null;
-      ip_address: string;
-      method: string;
-      storage_class: string;
-      user_agent: string | null;
-    }[];
-  }>(`/admin/access-logs?offset=${(page - 1) * 20}&limit=20`);
+  const { data, error } = useQuery(
+    apiQuery<{
+      total: number;
+      items: {
+        id: number;
+        accessed_at: string;
+        date: string;
+        email: string | null;
+        ip_address: string;
+        method: string;
+        storage_class: string;
+        user_agent: string | null;
+      }[];
+    }>(`/admin/access-logs?offset=${(page - 1) * 20}&limit=20`),
+  );
   return (
     <Card title="访问日志" className="admin-section">
-      {error && <Alert type="error" title={error} />}
+      {error && <Alert type="error" title={error.message} />}
       <Table
         rowKey="id"
         loading={!data}

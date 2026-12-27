@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "antd";
-import { api } from "./api";
+import { useQuery } from "@tanstack/react-query";
+import { apiQuery } from "./queries";
 
 type Turnstile = {
   render: (container: HTMLElement, options: Record<string, unknown>) => string;
@@ -108,25 +109,12 @@ function TurnstileWidget({
 }
 
 export function useTurnstile(action: string) {
-  const [siteKey, setSiteKey] = useState<string>();
-  const [error, setError] = useState("");
+  const { data, error, refetch } = useQuery(
+    apiQuery<{ site_key: string }>("/auth/turnstile"),
+  );
+  const siteKey = data?.site_key;
   const [token, setToken] = useState("");
-  const [attempt, setAttempt] = useState(0);
   const [generation, setGeneration] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    setError("");
-    api<{ site_key: string }>("/auth/turnstile")
-      .then((config) => {
-        if (!cancelled) setSiteKey(config.site_key);
-      })
-      .catch((error: Error) => {
-        if (!cancelled) setError(error.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
   return {
     token,
     ready: siteKey !== undefined && (!siteKey || !!token),
@@ -137,9 +125,9 @@ export function useTurnstile(action: string) {
     widget: error ? (
       <Alert
         type="warning"
-        title={error}
+        title={error.message}
         action={
-          <Button size="small" onClick={() => setAttempt((value) => value + 1)}>
+          <Button size="small" onClick={() => void refetch()}>
             重试
           </Button>
         }

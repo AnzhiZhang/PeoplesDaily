@@ -1,4 +1,5 @@
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -28,7 +29,8 @@ import {
 } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import "./style.css";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { apiQuery, clearSession, queryClient } from "./queries";
 import { useTurnstile } from "./turnstile";
 import {
   ChangeEmail,
@@ -73,27 +75,15 @@ type Detail = Issue & {
 };
 
 function Archive() {
-  const [data, setData] = useState<{ total: number; items: Issue[] } | null>(
-    null,
-  );
   const [page, setPage] = useState(1);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    setData(null);
-    setError("");
-    api<{ total: number; items: Issue[] }>(
+  const { data, error } = useQuery({
+    ...apiQuery<{ total: number; items: Issue[] }>(
       `/issues?offset=${(page - 1) * 12}&limit=12${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}`,
-      { signal: controller.signal },
-    )
-      .then(setData)
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
-      });
-    return () => controller.abort();
-  }, [page, start, end]);
+    ),
+    staleTime: 10 * 60_000,
+  });
   return (
     <>
       <div className="page-heading">
@@ -134,7 +124,7 @@ function Archive() {
         </Button>
       </Space>
       {error ? (
-        <Alert type="error" title={error} showIcon />
+        <Alert type="error" title={error.message} showIcon />
       ) : !data ? (
         <Skeleton active />
       ) : (
@@ -179,27 +169,18 @@ function Archive() {
 
 function IssuePage({ isAdmin }: { isAdmin: boolean }) {
   const { date } = useParams();
-  const [data, setData] = useState<Detail | null>(null);
-  const [images, setImages] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    setData(null);
-    setError("");
-    Promise.all([
-      api<Detail>(`/issues/${date}`, { signal: controller.signal }),
-      api<string[]>(`/issues/${date}/images`, { signal: controller.signal }),
-    ])
-      .then(([issue, pictures]) => {
-        setData(issue);
-        setImages(pictures);
-      })
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
-      });
-    return () => controller.abort();
-  }, [date]);
-  if (error) return <Alert type="error" title={error} showIcon />;
+  const issue = useQuery({
+    ...apiQuery<Detail>(`/issues/${date}`),
+    staleTime: 10 * 60_000,
+  });
+  const pictures = useQuery({
+    ...apiQuery<string[]>(`/issues/${date}/images`),
+    staleTime: 10 * 60_000,
+  });
+  const data = issue.data;
+  const images = pictures.data ?? [];
+  const error = issue.error || pictures.error;
+  if (error) return <Alert type="error" title={error.message} showIcon />;
   if (!data) return <Skeleton active />;
   return (
     <>
@@ -375,6 +356,7 @@ function LoginPage({ setUser }: { setUser: (user: User | null) => void }) {
                 turnstile_token: challenge.token,
               }),
             });
+            await clearSession();
             setUser(user);
             navigate("/profile");
           } catch (e) {
@@ -531,7 +513,14 @@ function ProfilePage({
                     method: "PATCH",
                     body: JSON.stringify(values),
                   });
+                  await queryClient.cancelQueries({ queryKey: ["/me"] });
                   setUser(updated);
+                  void queryClient.invalidateQueries({
+                    predicate: (query) =>
+                      ["/admin/users", "/admin/dashboard"].includes(
+                        String(query.queryKey[0]),
+                      ),
+                  });
                   message.success("已保存");
                 } catch (e) {
                   message.error((e as Error).message);
@@ -570,7 +559,7 @@ function ProfilePage({
                       new_password: values.new_password,
                     }),
                   });
-                  setUser(null);
+                  await clearSession();
                   message.success("密码已更新，请重新登录");
                   navigate("/login");
                 } catch (e) {
@@ -624,17 +613,19 @@ function ProfilePage({
 }
 
 function Shell() {
-  const [user, setUser] = useState<User | null>(null);
-  const refresh = async () => {
-    try {
-      setUser(await api<User>("/me"));
-    } catch {
-      setUser(null);
-    }
-  };
-  useEffect(() => {
-    void refresh();
-  }, []);
+  const { data: user, isPending } = useQuery({
+    ...apiQuery<User | null>("/me"),
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<User>("/me", { signal });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return null;
+        throw error;
+      }
+    },
+  });
+  const setUser = (user: User | null) =>
+    queryClient.setQueryData(["/me"], user);
   return (
     <>
       <header>
@@ -651,7 +642,7 @@ function Shell() {
                 type="text"
                 onClick={async () => {
                   await api("/auth/logout", { method: "POST" });
-                  setUser(null);
+                  await clearSession();
                 }}
               >
                 退出
@@ -678,7 +669,9 @@ function Shell() {
           <Route
             path="/admin/*"
             element={
-              user?.is_admin ? (
+              isPending ? (
+                <Skeleton active />
+              ) : user?.is_admin ? (
                 <Suspense fallback={<Skeleton active />}>
                   <Admin />
                 </Suspense>
@@ -689,7 +682,7 @@ function Shell() {
           />
           <Route
             path="/profile"
-            element={<ProfilePage user={user} setUser={setUser} />}
+            element={<ProfilePage user={user ?? null} setUser={setUser} />}
           />
           <Route
             path="*"
@@ -707,28 +700,30 @@ function Shell() {
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        token: {
-          colorPrimary: "#B91C1C",
-          colorLink: "#B91C1C",
-          colorBorder: "#8C8C8C",
-          controlHeight: 44,
-          colorText: "#262626",
-          colorTextSecondary: "#666666",
-          colorBgLayout: "#FAF8F5",
-          borderRadius: 6,
-          fontFamily:
-            '"Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif',
-        },
-      }}
-    >
-      <App>
-        <BrowserRouter>
-          <Shell />
-        </BrowserRouter>
-      </App>
-    </ConfigProvider>
+    <QueryClientProvider client={queryClient}>
+      <ConfigProvider
+        locale={zhCN}
+        theme={{
+          token: {
+            colorPrimary: "#B91C1C",
+            colorLink: "#B91C1C",
+            colorBorder: "#8C8C8C",
+            controlHeight: 44,
+            colorText: "#262626",
+            colorTextSecondary: "#666666",
+            colorBgLayout: "#FAF8F5",
+            borderRadius: 6,
+            fontFamily:
+              '"Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif',
+          },
+        }}
+      >
+        <App>
+          <BrowserRouter>
+            <Shell />
+          </BrowserRouter>
+        </App>
+      </ConfigProvider>
+    </QueryClientProvider>
   </React.StrictMode>,
 );

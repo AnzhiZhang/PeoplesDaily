@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Form, Input, Typography } from "antd";
 import { api } from "./api";
+import { clearSession, queryClient } from "./queries";
 import { useTurnstile } from "./turnstile";
 
 const passwordRules = [
@@ -78,6 +79,7 @@ export function ResetPassword() {
               method: "POST",
               body: JSON.stringify({ token, new_password }),
             });
+            await clearSession();
             message.success("密码已重置，请重新登录");
             window.history.replaceState(null, "", "/reset-password");
             navigate("/login");
@@ -193,6 +195,7 @@ export function ConfirmEmail() {
                 method: "POST",
                 body: JSON.stringify({ token }),
               });
+              await clearSession();
               window.history.replaceState(null, "", "/confirm-email");
               setDone(true);
             } catch (e) {
@@ -278,6 +281,7 @@ export function VerifyEmail() {
                 method: "POST",
                 body: JSON.stringify({ token }),
               });
+              await queryClient.invalidateQueries({ queryKey: ["/me"] });
               window.history.replaceState(null, "", "/verify-email");
               setDone(true);
             } catch (e) {
