@@ -84,7 +84,7 @@ def send(repository, config, daily, replace=False):
         body = daily.data.summary
         origin = os.environ.get('SITE_ORIGIN', '').rstrip('/')
         if origin:
-            body += f'\n\n[管理账号与邮件订阅]({origin}/profile)'
+            body += f'\n\n[Unsubscribe]({origin}/profile/unsubscribe)'
         cdn = (config.oss.pretty_endpoint or '').rstrip('/')
         remote_pdf = repository.stored_files(daily.date).get('pdf')
         if cdn and remote_pdf:

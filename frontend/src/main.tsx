@@ -6,6 +6,7 @@ import {
   Link,
   Route,
   Routes,
+  useLocation,
   useNavigate,
   useParams,
 } from "react-router-dom";
@@ -339,6 +340,11 @@ function LoginPage({ setUser }: { setUser: (user: User | null) => void }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const challenge = useTurnstile("login");
+  const location = useLocation();
+  const destination =
+    new URLSearchParams(location.search).get("next") === "/profile/unsubscribe"
+      ? "/profile/unsubscribe"
+      : "/profile";
   return (
     <Card className="account-card">
       <Title level={2}>登录账号</Title>
@@ -358,7 +364,7 @@ function LoginPage({ setUser }: { setUser: (user: User | null) => void }) {
             });
             await clearSession();
             setUser(user);
-            navigate("/profile");
+            navigate(destination, { replace: true });
           } catch (e) {
             message.error((e as Error).message);
           } finally {
@@ -612,6 +618,81 @@ function ProfilePage({
   );
 }
 
+function UnsubscribePage({
+  user,
+  setUser,
+}: {
+  user: User | null;
+  setUser: (user: User | null) => void;
+}) {
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card className="account-card">
+      <Title level={2}>退订每日邮件</Title>
+      {!user ? (
+        <>
+          <Typography.Paragraph>
+            请先登录账号，再确认退订人民日报每日邮件。
+          </Typography.Paragraph>
+          <Link to="/login?next=/profile/unsubscribe">登录后退订</Link>
+        </>
+      ) : (
+        <>
+          <Typography.Paragraph>当前账号：{user.email}</Typography.Paragraph>
+          {user.email_subscribed ? (
+            <>
+              <Typography.Paragraph>
+                退订后将不再接收人民日报每日邮件，您仍可使用账号浏览存档。
+              </Typography.Paragraph>
+              <Space>
+                <Button
+                  type="primary"
+                  loading={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const updated = await api<User>("/me/unsubscribe", {
+                        method: "POST",
+                      });
+                      await queryClient.cancelQueries({ queryKey: ["/me"] });
+                      setUser(updated);
+                      void queryClient.invalidateQueries({
+                        predicate: (query) =>
+                          ["/admin/users", "/admin/dashboard"].includes(
+                            String(query.queryKey[0]),
+                          ),
+                      });
+                      message.success("已退订每日邮件");
+                    } catch (error) {
+                      if (error instanceof ApiError && error.status === 401) {
+                        await clearSession();
+                      }
+                      message.error((error as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  确认退订
+                </Button>
+                <Link to="/profile">返回个人页面</Link>
+              </Space>
+            </>
+          ) : (
+            <>
+              <Alert type="success" title="当前未订阅每日邮件" showIcon />
+              <Typography.Paragraph>
+                如需重新订阅，可在<Link to="/profile">个人页面</Link>开启。
+              </Typography.Paragraph>
+            </>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Shell() {
   const { data: user, isPending } = useQuery({
     ...apiQuery<User | null>("/me"),
@@ -677,6 +758,16 @@ function Shell() {
                 </Suspense>
               ) : (
                 <Empty description="需要管理员登录" />
+              )
+            }
+          />
+          <Route
+            path="/profile/unsubscribe"
+            element={
+              isPending ? (
+                <Skeleton active />
+              ) : (
+                <UnsubscribePage user={user ?? null} setUser={setUser} />
               )
             }
           />

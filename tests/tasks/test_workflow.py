@@ -582,6 +582,11 @@ class WorkflowTests(unittest.TestCase):
         with patch('backend.channels.email.send_mail') as send:
             email.send(self.repository, config, daily, replace=True)
             send.assert_called_once()
+            self.assertIn(
+                '[Unsubscribe]('
+                'http://localhost:8000/profile/unsubscribe)',
+                send.call_args.args[3],
+            )
         self.assertEqual(
             self.repository.publication(self.date, 'email')['status'], 'sent'
         )

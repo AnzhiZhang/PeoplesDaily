@@ -95,6 +95,43 @@ class ArchiveTests(unittest.TestCase):
         self.client.cookies.set('archive_session', old_cookie)
         self.assertEqual(self.client.get('/api/me').status_code, 401)
 
+    def test_unsubscribe_requires_login_and_only_changes_own_subscription(self):
+        with self.app.state.sessions.begin() as db:
+            user = db.scalar(select(User))
+            user.nickname = '读报人'
+            user.email_subscribed = True
+            db.add(
+                User(
+                    email='another@example.test',
+                    email_subscribed=True,
+                    password_hash=user.password_hash,
+                )
+            )
+        self.assertEqual(
+            self.client.post('/api/me/unsubscribe').status_code, 401
+        )
+        self.login()
+        self.assertEqual(
+            self.client.get('/api/me/unsubscribe').status_code, 404
+        )
+        self.assertTrue(self.client.get('/api/me').json()['email_subscribed'])
+        for _ in range(2):
+            response = self.client.post('/api/me/unsubscribe')
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.json()['email_subscribed'])
+            self.assertEqual(response.json()['nickname'], '读报人')
+        with self.app.state.sessions() as db:
+            user = db.scalar(
+                select(User).where(User.email == 'reader@example.test')
+            )
+            self.assertFalse(user.email_subscribed)
+            self.assertTrue(user.is_active)
+            self.assertIsNotNone(user.email_verified_at)
+            other = db.scalar(
+                select(User).where(User.email == 'another@example.test')
+            )
+            self.assertTrue(other.email_subscribed)
+
     def test_registration_validates_credentials_and_creates_regular_user(self):
         values = {
             'email': 'NewReader@EXAMPLE.com',

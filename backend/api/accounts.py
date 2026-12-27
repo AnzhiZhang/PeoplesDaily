@@ -252,6 +252,13 @@ def update_profile(
     return public_user(user)
 
 
+@router.post('/api/me/unsubscribe')
+def unsubscribe(user=Depends(authenticated), database=Depends(session)):
+    user.email_subscribed = False
+    database.commit()
+    return public_user(user)
+
+
 @router.post('/api/me/password')
 def change_password(
     request: Request,
