@@ -544,6 +544,48 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(cron.kwargs['max_instances'], 1)
             worker.close()
 
+    def test_completed_email_excludes_later_subscribers(self):
+        self.issue()
+        with self.sessions.begin() as db:
+            user = db.scalar(
+                select(User).where(User.email == 'reader@example.com')
+            )
+            user.email_subscribed = True
+        self.repository.save_publication(
+            self.date, 'email', 'sent', {'recipients': {}}
+        )
+        with patch('backend.channels.email.send_mail') as send:
+            email.send(
+                self.repository, Config(), SimpleNamespace(date=self.date)
+            )
+            send.assert_not_called()
+        self.assertEqual(
+            self.repository.publication(self.date, 'email')['results'],
+            {'recipients': {}},
+        )
+
+    def test_explicit_email_republish_uses_current_subscribers(self):
+        self.issue()
+        with self.sessions.begin() as db:
+            user = db.scalar(
+                select(User).where(User.email == 'reader@example.com')
+            )
+            user.email_subscribed = True
+        self.repository.save_publication(
+            self.date, 'email', 'sent', {'recipients': {}}
+        )
+        config = Config()
+        config.email.with_attachment = False
+        daily = SimpleNamespace(
+            date=self.date, data=SimpleNamespace(summary='日报目录')
+        )
+        with patch('backend.channels.email.send_mail') as send:
+            email.send(self.repository, config, daily, replace=True)
+            send.assert_called_once()
+        self.assertEqual(
+            self.repository.publication(self.date, 'email')['status'], 'sent'
+        )
+
     def test_unknown_email_is_not_automatically_resent(self):
         self.issue()
         with self.sessions.begin() as db:

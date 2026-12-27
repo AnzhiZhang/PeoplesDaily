@@ -45,6 +45,8 @@ def send_mail(
 
 def send(repository, config, daily, replace=False):
     saved = repository.publication(daily.date, 'email')
+    if saved['status'] == 'sent' and not replace:
+        return
     results = {} if replace else saved['results']
     recipients = deepcopy(results.get('recipients', {}))
     with repository.sessions() as db:
