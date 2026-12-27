@@ -31,14 +31,20 @@ class TelegramDelivery(BaseModel):
     _date = PrivateAttr()
 
     def save(self):
-        status = 'sent' if self.completed else 'pending'
+        status = 'sent' if self.completed else 'failed'
         if self.pending:
             status = 'unknown'
+        results = self.model_dump(mode='json')
+        if self.completed:
+            results = {
+                key: results[key]
+                for key in (
+                    'channel_id', 'channel_message_id',
+                    'discussion_chat_id', 'forward_id',
+                )
+            }
         self._repository.save_publication(
-            self._date,
-            'telegram',
-            status,
-            self.model_dump(mode='json'),
+            self._date, 'telegram', status, results
         )
 
 
@@ -212,92 +218,88 @@ async def send_messages(
     if delivery.completed:
         return
 
-    builder = Application.builder().token(token)
-    builder.connect_timeout(20)
-    builder.read_timeout(120)
-    builder.write_timeout(120)
-    builder.media_write_timeout(120)
-    builder.pool_timeout(20)
-    builder.get_updates_connect_timeout(20)
-    builder.get_updates_read_timeout(30)
-    app = builder.build()
-    async with app:
-        # send the channel post only once, before resuming discussion replies
-        if delivery.channel_message_id is None:
-            media = [
-                InputMediaPhoto(
-                    path.read_bytes(),
-                    filename=path.name,
-                    caption=caption if index == 0 else None,
-                    parse_mode=ParseMode.MARKDOWN_V2 if index == 0 else None,
-                )
-                for index, path in enumerate(images)
-            ]
-            delivery.pending = 'album' if media else 'channel post'
-            delivery.save()
-            try:
-                if media:
-                    messages = await app.bot.send_media_group(
-                        chat_id=channel_id, media=media
+    try:
+        builder = Application.builder().token(token)
+        builder.connect_timeout(20)
+        builder.read_timeout(120)
+        builder.write_timeout(120)
+        builder.media_write_timeout(120)
+        builder.pool_timeout(20)
+        builder.get_updates_connect_timeout(20)
+        builder.get_updates_read_timeout(30)
+        app = builder.build()
+        async with app:
+            # send the channel post once before resuming discussion replies
+            if delivery.channel_message_id is None:
+                media = [
+                    InputMediaPhoto(
+                        path.read_bytes(),
+                        filename=path.name,
+                        caption=caption if index == 0 else None,
+                        parse_mode=(
+                            ParseMode.MARKDOWN_V2 if index == 0 else None
+                        ),
                     )
-                    message_id = messages[0].message_id
-                else:
-                    message = await app.bot.send_message(
-                        chat_id=channel_id,
-                        text=caption,
+                    for index, path in enumerate(images)
+                ]
+                delivery.pending = 'album' if media else 'channel post'
+                try:
+                    if media:
+                        messages = await app.bot.send_media_group(
+                            chat_id=channel_id, media=media
+                        )
+                        message = messages[0]
+                    else:
+                        message = await app.bot.send_message(
+                            chat_id=channel_id,
+                            text=caption,
+                            parse_mode=ParseMode.MARKDOWN_V2,
+                            disable_web_page_preview=True,
+                        )
+                except (BadRequest, Forbidden, RetryAfter):
+                    delivery.pending = None
+                    raise
+                except NetworkError as error:
+                    # preserve progress when the delivery outcome is unknown
+                    raise RuntimeError(
+                        'Telegram channel post outcome is unknown '
+                        f'({type(error).__name__}: {error}); '
+                        'check the channel and reconcile publication results; '
+                        'automatic resend is blocked'
+                    ) from None
+                delivery.channel_message_id = message.message_id
+                delivery.pending = None
+
+            # find the discussion target before sending replies
+            if delivery.forward_id is None:
+                delivery.forward_id = await wait_for_forward(
+                    app, discussion_chat_id, delivery.channel_message_id
+                )
+
+            for index in range(delivery.replies_sent, len(chunks)):
+                delivery.pending = f'reply {index + 1}'
+                try:
+                    await app.bot.send_message(
+                        chat_id=discussion_chat_id,
+                        text=chunks[index],
                         parse_mode=ParseMode.MARKDOWN_V2,
+                        reply_to_message_id=delivery.forward_id,
                         disable_web_page_preview=True,
                     )
-                    message_id = message.message_id
-            except (BadRequest, Forbidden, RetryAfter):
+                except (BadRequest, Forbidden, RetryAfter):
+                    delivery.pending = None
+                    raise
+                except NetworkError as error:
+                    raise RuntimeError(
+                        f'Telegram reply {index + 1} outcome is unknown '
+                        f'({type(error).__name__}: {error}); '
+                        'check the discussion and reconcile publication '
+                        'results; automatic resend is blocked'
+                    ) from None
+                delivery.replies_sent = index + 1
                 delivery.pending = None
-                delivery.save()
-                raise
-            except NetworkError as error:
-                # delivery may have succeeded; keep the write-ahead marker
-                raise RuntimeError(
-                    'Telegram channel post outcome is unknown '
-                    f'({type(error).__name__}: {error}); '
-                    'check the channel and reconcile publication results; '
-                    'automatic resend is blocked'
-                ) from None
-            delivery.channel_message_id = message_id
-            delivery.pending = None
-            delivery.save()
-
-        # persist the discussion target before sending replies
-        if delivery.forward_id is None:
-            delivery.forward_id = await wait_for_forward(
-                app, discussion_chat_id, delivery.channel_message_id
-            )
-            delivery.save()
-
-        for index in range(delivery.replies_sent, len(chunks)):
-            delivery.pending = f'reply {index + 1}'
-            delivery.save()
-            try:
-                await app.bot.send_message(
-                    chat_id=discussion_chat_id,
-                    text=chunks[index],
-                    parse_mode=ParseMode.MARKDOWN_V2,
-                    reply_to_message_id=delivery.forward_id,
-                    disable_web_page_preview=True,
-                )
-            except (BadRequest, Forbidden, RetryAfter):
-                delivery.pending = None
-                delivery.save()
-                raise
-            except NetworkError as error:
-                raise RuntimeError(
-                    f'Telegram reply {index + 1} outcome is unknown '
-                    f'({type(error).__name__}: {error}); '
-                    'check the discussion and reconcile publication results; '
-                    'automatic resend is blocked'
-                ) from None
-            delivery.replies_sent = index + 1
-            delivery.pending = None
-            delivery.save()
-        delivery.completed = True
+            delivery.completed = True
+    finally:
         delivery.save()
 
 

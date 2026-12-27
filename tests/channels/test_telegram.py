@@ -144,7 +144,17 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 SimpleNamespace(message_id=14),
             ]
         )
-        app.bot.send_message = AsyncMock()
+        delivery = progress(
+            channel_id=-1,
+            discussion_chat_id=-2,
+            caption='导读',
+            chunks=['完整摘要', '目录一', '目录二'],
+        )
+
+        async def send_reply(**kwargs):
+            delivery._repository.save_publication.assert_not_called()
+
+        app.bot.send_message = AsyncMock(side_effect=send_reply)
         with (
             patch('backend.channels.telegram.Application') as factory,
             patch(
@@ -162,16 +172,23 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 'token',
                 -1,
                 -2,
-                progress(
-                    channel_id=-1,
-                    discussion_chat_id=-2,
-                    caption='导读',
-                    chunks=['完整摘要', '目录一', '目录二'],
-                ),
+                delivery,
             )
             builder.read_timeout.assert_called_once_with(120)
             builder.media_write_timeout.assert_called_once_with(120)
             forward.assert_awaited_once_with(app, -2, 12)
+        app.bot.get_chat.assert_not_called()
+        delivery._repository.save_publication.assert_called_once_with(
+            delivery._date,
+            'telegram',
+            'sent',
+            {
+                'channel_id': -1,
+                'channel_message_id': 12,
+                'discussion_chat_id': -2,
+                'forward_id': 34,
+            },
+        )
         app.bot.send_media_group.assert_awaited_once()
         album = app.bot.send_media_group.call_args.kwargs
         self.assertEqual(album['chat_id'], -1)
@@ -225,9 +242,13 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 await send_messages(
                     '导读', images, values['chunks'], 'token', -1, -2, delivery
                 )
-            restored = progress(
-                **delivery._repository.save_publication.call_args.args[3]
+            delivery._repository.save_publication.assert_called_once()
+            self.assertEqual(
+                delivery._repository.save_publication.call_args.args[2],
+                'failed',
             )
+            saved = delivery._repository.save_publication.call_args.args[3]
+            restored = progress(**saved)
             self.assertEqual(restored.replies_sent, 1)
             self.assertIsNone(restored.pending)
             app.bot.send_message.side_effect = None
@@ -244,6 +265,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
             ['摘要', '目录', '目录'],
         )
         self.assertTrue(restored.completed)
+        restored._repository.save_publication.assert_called_once()
 
     async def test_images_unavailable_sends_text_to_channel(self):
         delivery = progress(
@@ -304,10 +326,16 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(restored.replies_sent, 1)
             self.assertEqual(restored.pending, 'reply 2')
+            delivery._repository.save_publication.assert_called_once()
+            self.assertEqual(
+                delivery._repository.save_publication.call_args.args[2],
+                'unknown',
+            )
             with self.assertRaisesRegex(RuntimeError, 'reply 2 outcome'):
                 await send_messages(
                     '导读', [], values['chunks'], 'token', -1, -2, restored
                 )
+        restored._repository.save_publication.assert_not_called()
         app.bot.send_message.assert_awaited_once()
         app.bot.send_media_group.assert_not_called()
 
@@ -331,6 +359,11 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 await send_messages(
                     '导读', images, ['摘要'], 'token', -1, -2, delivery
                 )
+            delivery._repository.save_publication.assert_called_once()
+            self.assertEqual(
+                delivery._repository.save_publication.call_args.args[2],
+                'unknown',
+            )
             saved = delivery._repository.save_publication.call_args.args[3]
             self.assertEqual(saved['pending'], 'album')
             restored = progress(**saved)
