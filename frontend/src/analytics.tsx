@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Column, Line, Pie } from "@ant-design/charts";
 import {
   Alert,
@@ -661,9 +661,10 @@ export function Analytics() {
   const [days, setDays] = useState(30);
   const [tab, setTab] = useState("storage");
   const [costs, saveCosts] = useCosts();
-  const { data, error, refetch, isFetching } = useQuery(
-    apiQuery<Summary>(`/admin/analytics?days=${days}&${costParams(costs)}`),
-  );
+  const { data, error, refetch, isFetching } = useQuery({
+    ...apiQuery<Summary>(`/admin/analytics?days=${days}&${costParams(costs)}`),
+    placeholderData: keepPreviousData,
+  });
   return (
     <div className="insights">
       <div className="insights-heading">
@@ -751,7 +752,12 @@ export function Analytics() {
                 key: "cost",
                 label: "费用估算",
                 children: (
-                  <CostAnalysis data={data} costs={costs} onSave={saveCosts} />
+                  <CostAnalysis
+                    data={data}
+                    costs={costs}
+                    onSave={saveCosts}
+                    loading={isFetching}
+                  />
                 ),
               },
             ]}
@@ -1149,10 +1155,12 @@ function CostAnalysis({
   data,
   costs,
   onSave,
+  loading,
 }: {
   data: Summary;
   costs: Costs;
   onSave: (value: Costs) => void;
+  loading: boolean;
 }) {
   const estimate = data.cost_estimate;
   return (
@@ -1191,7 +1199,7 @@ function CostAnalysis({
               </Col>
             ))}
           </Row>
-          <Button htmlType="submit" type="primary">
+          <Button htmlType="submit" type="primary" loading={loading}>
             应用估算参数
           </Button>
         </Form>
