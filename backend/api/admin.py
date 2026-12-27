@@ -126,7 +126,9 @@ def access_logs(
             )
         )
     query = (
-        select(AccessLog, User.email, Issue.date)
+        select(
+            AccessLog, User.email, Issue.date, File.object_key, File.size_bytes
+        )
         .join(File, AccessLog.file_id == File.id)
         .join(Issue, File.issue_id == Issue.id)
         .outerjoin(User, AccessLog.user_id == User.id)
@@ -149,8 +151,13 @@ def access_logs(
                 'user_agent',
                 'referer',
             )
-            | {'email': email, 'date': date}
-            for record, email, date in records
+            | {
+                'email': email,
+                'date': date,
+                'object_key': object_key,
+                'size_bytes': size_bytes,
+            }
+            for record, email, date, object_key, size_bytes in records
         ],
     }
 

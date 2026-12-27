@@ -1346,6 +1346,8 @@ function AccessLogs({ start, end }: { start: string; end: string }) {
         id: number;
         accessed_at: string;
         date: string;
+        object_key: string;
+        size_bytes: number;
         email: string | null;
         ip_address: string;
         method: string;
@@ -1441,6 +1443,16 @@ function AccessLogs({ start, end }: { start: string; end: string }) {
               column={1}
               items={[
                 {
+                  key: "file",
+                  label: "文件路径",
+                  children: row.object_key,
+                },
+                {
+                  key: "size",
+                  label: "文件大小",
+                  children: bytes(row.size_bytes),
+                },
+                {
                   key: "agent",
                   label: "浏览器标识",
                   children: row.user_agent || "未记录",
@@ -1466,6 +1478,24 @@ function AccessLogs({ start, end }: { start: string; end: string }) {
             render: (date: string) => (
               <Link to={`/archive/${date}`}>{date}</Link>
             ),
+          },
+          {
+            title: "访问文件",
+            dataIndex: "object_key",
+            render: (key: string) => {
+              const filename = key.split("/").pop() ?? key;
+              const imageNames: Record<string, string> = {
+                "01-frontpage.png": "首页图",
+                "02-highlights.png": "要点图",
+                "03-commentary.png": "评论图",
+              };
+              const label = key.endsWith(".pdf")
+                ? "PDF"
+                : key.endsWith(".zip")
+                  ? "ZIP"
+                  : (imageNames[filename] ?? filename);
+              return <Tooltip title={key}>{label}</Tooltip>;
+            },
           },
           {
             title: "账号",

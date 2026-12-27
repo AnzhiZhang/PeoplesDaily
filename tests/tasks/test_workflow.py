@@ -917,6 +917,38 @@ class WorkflowTests(unittest.TestCase):
             422,
         )
 
+    def test_access_logs_identify_each_requested_file(self):
+        issue_id = self.issue()
+        keys = [
+            '2026/11/10/2026-11-10.pdf',
+            '2026/11/10/images/02-highlights.png',
+        ]
+        with self.sessions.begin() as db:
+            for key in keys:
+                file = File(
+                    issue_id=issue_id,
+                    object_key=key,
+                    size_bytes=1234,
+                    storage_class='Standard',
+                )
+                db.add(file)
+                db.flush()
+                db.add(
+                    AccessLog(
+                        file_id=file.id,
+                        method='GET',
+                        storage_class='Standard',
+                        ip_address='127.0.0.1',
+                    )
+                )
+        self.login()
+        response = self.client.get('/api/admin/access-logs')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['total'], 2)
+        self.assertEqual({row['object_key'] for row in data['items']}, set(keys))
+        self.assertTrue(all(row['size_bytes'] == 1234 for row in data['items']))
+
     def test_standard_package_price_is_a_separate_estimate(self):
         issue_id = self.issue()
         with self.sessions.begin() as db:
