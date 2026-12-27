@@ -22,7 +22,7 @@ class TelegramDelivery(BaseModel):
     caption: str
     chunks: list[str]
     channel_message_id: int | None = None
-    forward_id: int | None = None
+    discussion_message_id: int | None = None
     replies_sent: int = 0
     pending: str | None = None
     completed: bool = False
@@ -40,7 +40,7 @@ class TelegramDelivery(BaseModel):
                 key: results[key]
                 for key in (
                     'channel_id', 'channel_message_id',
-                    'discussion_chat_id', 'forward_id',
+                    'discussion_chat_id', 'discussion_message_id',
                 )
             }
         self._repository.save_publication(
@@ -271,8 +271,8 @@ async def send_messages(
                 delivery.pending = None
 
             # find the discussion target before sending replies
-            if delivery.forward_id is None:
-                delivery.forward_id = await wait_for_forward(
+            if delivery.discussion_message_id is None:
+                delivery.discussion_message_id = await wait_for_forward(
                     app, discussion_chat_id, delivery.channel_message_id
                 )
 
@@ -283,7 +283,7 @@ async def send_messages(
                         chat_id=discussion_chat_id,
                         text=chunks[index],
                         parse_mode=ParseMode.MARKDOWN_V2,
-                        reply_to_message_id=delivery.forward_id,
+                        reply_to_message_id=delivery.discussion_message_id,
                         disable_web_page_preview=True,
                     )
                 except (BadRequest, Forbidden, RetryAfter):

@@ -186,7 +186,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 'channel_id': -1,
                 'channel_message_id': 12,
                 'discussion_chat_id': -2,
-                'forward_id': 34,
+                'discussion_message_id': 34,
             },
         )
         app.bot.send_media_group.assert_awaited_once()
@@ -309,7 +309,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         delivery = progress(
             **values,
             channel_message_id=12,
-            forward_id=34,
+            discussion_message_id=34,
             replies_sent=1,
         )
         app = MagicMock()
