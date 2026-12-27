@@ -43,6 +43,10 @@ class ArchiveTests(unittest.TestCase):
         self.client = TestClient(self.app, client=('127.0.0.1', 50000))
         self.client.headers['x-archive-request'] = '1'
         config = BusinessConfig()
+        config.oss.access_key_id = 'test-access-key'
+        config.oss.access_key_secret = 'test-access-secret'
+        config.oss.bucket_name = 'archive'
+        config.oss.region = 'cn-hongkong'
         config.email.smtp_server = 'smtp.example.com'
         config.email.sender = 'archive@example.com'
         self.app.state.worker = SimpleNamespace(config=config)
@@ -348,19 +352,25 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(
             self.client.get('/api/issues/2021-07-01/images').json(), []
         )
+        self.assertEqual(
+            self.client.get('/api/issues/2021-07-01/pdf').status_code, 401
+        )
+        self.login()
         result = self.client.get(
             '/api/issues/2021-07-01/pdf', follow_redirects=False
         )
         self.assertEqual(result.status_code, 302)
         self.assertEqual(result.headers['cache-control'], 'no-store')
-        self.assertEqual(
-            result.headers['location'],
-            'https://cdn.example.test/2021/07/01/paper.pdf',
+        self.assertTrue(
+            result.headers['location'].startswith(
+                'https://cdn.example.test/2021/07/01/paper.pdf?'
+            )
         )
+        self.assertIn('x-oss-expires=604800', result.headers['location'])
         with self.app.state.sessions() as db:
             log = db.scalar(select(AccessLog))
             self.assertEqual(log.storage_class, 'IA')
-            self.assertIsNone(log.user_id)
+            self.assertIsNotNone(log.user_id)
         self.assertEqual(
             self.client.get('/api/issues/2021-07-01/zip').status_code, 404
         )
@@ -398,10 +408,21 @@ class ArchiveTests(unittest.TestCase):
                 columns = [
                     column['name'] for column in inspector.get_columns(name)
                 ]
-                self.assertEqual(columns, list(table.columns.keys()))
+                expected = list(table.columns.keys())
+                if name == 'files':
+                    for field in ('signed_url', 'signed_url_expires_at'):
+                        expected.remove(field)
+                        expected.append(field)
+                self.assertEqual(columns, expected)
                 self.assertEqual(columns[0], 'id')
+                timestamps = [
+                    field for field in columns
+                    if field not in ('signed_url', 'signed_url_expires_at')
+                ]
                 if 'updated_at' in columns:
-                    self.assertEqual(columns[-2:], ['created_at', 'updated_at'])
+                    self.assertEqual(
+                        timestamps[-2:], ['created_at', 'updated_at']
+                    )
                 elif 'created_at' in columns:
                     self.assertEqual(columns[-1], 'created_at')
             engine.dispose()

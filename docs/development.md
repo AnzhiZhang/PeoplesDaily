@@ -14,7 +14,7 @@
 
 `DATABASE_URL` 使用 PostgreSQL 连接地址，支持普通 URL 和带 psycopg 驱动名的 URL。使用 Neon 时，普通请求保留池化连接，数据库迁移、备份和执行器会话锁自动使用直连。
 
-摘要、图片和渠道开关在配置加载时校验依赖：图片生成需要摘要，Telegram 和 X 需要图片生成。公开文件地址使用 `OSS_PRETTY_ENDPOINT`。
+摘要、图片和渠道开关在配置加载时校验依赖：图片生成需要摘要，Telegram 和 X 需要图片生成。文件访问域名使用 `OSS_PRETTY_ENDPOINT`，需绑定 OSS 并配置匹配的 HTTPS 证书。即使 `OSS_ENABLED=false`，网页文件签名仍需要有效的 OSS 密钥、桶名称和地域。
 
 注册验证、重置密码和修改邮箱需要 SMTP，`EMAIL_ENABLED` 只控制日报邮件。用户验证邮箱后可开启订阅；CLI 创建账号视为管理员已核验邮箱。现有收件人通过历史导入创建账号和订阅，不保存在环境变量中。
 
@@ -52,6 +52,14 @@ python -m backend run 2026-11-10 --replace --confirm
 部署与更新命令见 [README](../README.md#docker-部署)。正式环境配置 HTTPS 站点地址，通过反向代理访问 Compose 绑定的本地端口；容器内部端口保持 8000。反向代理的可信 IP 填入 `FORWARDED_ALLOW_IPS`，确保访问日志记录正确的客户端地址。
 
 镜像已包含前端构建结果，运行时不需要 Node.js。本地配置、数据、备份和依赖缓存排除在镜像构建上下文外。
+
+## 私有文件访问
+
+先执行 `alembic upgrade head`，再部署应用；本次新增的 `files.signed_url`、`files.signed_url_expires_at` 可空，历史文件首次访问时生成链接。PDF 和图片接口记录网站访问后返回不缓存的跳转，文件内容直接由 OSS/CDN 提供。密钥、签名链接不要写入日志；更换同一 AccessKey 的 Secret、桶或缓存策略后应清空这两个链接字段，文件实际被覆盖上传时程序会自动清空。
+
+Cloudflare 文件域名保持代理，缓存键包含完整查询参数，尊重源站 `Expires`，不要配置忽略查询参数、固定 Edge/Browser TTL、Always Online 或过期继续返回旧内容。签名请求携带 `public, must-revalidate` 和比签名到期提前五分钟的绝对 `Expires`，不会在晚回源时重新延长七天。缓存可被节点提前淘汰；网站统计是入口请求数，不是实际下载字节。
+
+切换私有桶前，先验证签名 PDF、图片、Range 请求与缓存 HIT，并清理切换前的公开缓存，再检查桶策略及对象 ACL 是否仍允许匿名读取。验证后再撤销公开访问，应用不会自动修改桶权限。旧签名在有效期内仍可使用；权限判断仅发生在网站签发入口。
 
 ## 历史数据导入
 

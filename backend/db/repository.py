@@ -191,13 +191,16 @@ class Repository:
             record.results = deepcopy(results)
             record.sent_at = utcnow() if status == 'sent' else None
 
-    def file(self, daily, name, path, key, storage_class):
+    def file(self, daily, name, path, key, storage_class, replaced=False):
         with self.sessions.begin() as db:
             issue = self.issue(db, daily.date)
             record = db.scalar(select(File).where(File.object_key == key))
             if record is None:
                 record = File(issue_id=issue.id, object_key=key)
                 db.add(record)
+            if replaced:
+                record.signed_url = None
+                record.signed_url_expires_at = None
             record.size_bytes = Path(path).stat().st_size
             record.storage_class = storage_class
             db.flush()

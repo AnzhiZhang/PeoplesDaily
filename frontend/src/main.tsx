@@ -64,6 +64,7 @@ type User = {
 };
 type Issue = { date: string; page_count: number; has_pdf: boolean };
 type Detail = Issue & {
+  public_pdf: boolean;
   html_url: string;
   digest: {
     highlights: {
@@ -219,7 +220,7 @@ function Archive() {
   );
 }
 
-function IssuePage({ isAdmin }: { isAdmin: boolean }) {
+function IssuePage({ user }: { user: User | null }) {
   const { date } = useParams();
   const issue = useQuery({
     ...apiQuery<Detail>(`/issues/${date}`),
@@ -357,17 +358,28 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                 {
                   key: "pdf",
                   label: "报纸阅读",
-                  children: (
-                    <iframe
-                      className="pdf-viewer"
-                      title={`${data.date} 人民日报`}
-                      src={`/api/issues/${date}/pdf`}
-                    />
-                  ),
+                  children:
+                    user || data.public_pdf ? (
+                      <iframe
+                        className="pdf-viewer"
+                        title={`${data.date} 人民日报`}
+                        src={`/api/issues/${date}/pdf`}
+                      />
+                    ) : (
+                      <Alert
+                        type="info"
+                        title="登录后可阅读全部历史 PDF"
+                        action={
+                          <Link to={`/login?next=/archive/${date}`}>
+                            前往登录
+                          </Link>
+                        }
+                      />
+                    ),
                 },
               ]
             : []),
-          ...(isAdmin && date
+          ...(user?.is_admin && date
             ? [
                 {
                   key: "files",
@@ -392,9 +404,11 @@ function LoginPage({ setUser }: { setUser: (user: User | null) => void }) {
   const [busy, setBusy] = useState(false);
   const challenge = useTurnstile("login");
   const location = useLocation();
+  const next = new URLSearchParams(location.search).get("next") ?? "";
   const destination =
-    new URLSearchParams(location.search).get("next") === "/profile/unsubscribe"
-      ? "/profile/unsubscribe"
+    next === "/profile/unsubscribe" ||
+    /^\/archive\/\d{4}-\d{2}-\d{2}(?:\/pdf)?$/.test(next)
+      ? next
       : "/profile";
   return (
     <Card className="account-card">
@@ -415,7 +429,11 @@ function LoginPage({ setUser }: { setUser: (user: User | null) => void }) {
             });
             await clearSession();
             setUser(user);
-            navigate(destination, { replace: true });
+            if (destination.endsWith("/pdf")) {
+              window.location.replace(destination);
+            } else {
+              navigate(destination, { replace: true });
+            }
           } catch (e) {
             message.error((e as Error).message);
           } finally {
@@ -790,7 +808,7 @@ function Shell() {
           <Route path="/" element={<Archive />} />
           <Route
             path="/archive/:date"
-            element={<IssuePage isAdmin={!!user?.is_admin} />}
+            element={<IssuePage user={user ?? null} />}
           />
           <Route path="/login" element={<LoginPage setUser={setUser} />} />
           <Route path="/register" element={<RegisterPage />} />

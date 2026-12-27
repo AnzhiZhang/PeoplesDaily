@@ -43,7 +43,7 @@ React Web UI → FastAPI → Neon
 | 调度 / 存储 | APScheduler、阿里云 OSS Python SDK |
 | 部署 | 单实例 Docker，FastAPI 提供 API 和前端静态资源 |
 
-邮箱密码登录，注册后需验证邮箱才能开启邮件订阅。登录用户通过个人页面管理昵称、邮箱、密码和订阅，管理员另可管理任务、账号和订阅。换邮箱需验证当前身份及新邮箱，并同步登录和订阅地址；改密需验证当前密码，完成后原有会话失效。公开存档可直接阅读；退订保留账号。前后端分别鉴权，Node.js 用于开发构建，开放普通用户注册。会话使用随机 token，数据库 sessions 仅保存摘要及有效期；邮箱验证、重置密码和修改邮箱使用 email_tokens 的一次性 token。
+邮箱密码登录，注册后需验证邮箱才能开启邮件订阅。登录用户通过个人页面管理昵称、邮箱、密码和订阅，管理员另可管理任务、账号和订阅。换邮箱需验证当前身份及新邮箱，并同步登录和订阅地址；改密需验证当前密码，完成后原有会话失效。目录、摘要和图片可直接阅读；游客可阅读北京时间最近 30 天的 PDF，登录用户可阅读全部 PDF；ZIP 仅存储。退订保留账号。前后端分别鉴权，Node.js 用于开发构建，开放普通用户注册。会话使用随机 token，数据库 sessions 仅保存摘要及有效期；邮箱验证、重置密码和修改邮箱使用 email_tokens 的一次性 token。
 
 ### 视觉风格
 
@@ -190,6 +190,8 @@ GET /api/issues/{date}/images/{frontpage|highlights|commentary}
 | `object_key` | text | 非空 | 无 | 唯一，OSS 对象位置 |
 | `size_bytes` | bigint | 非空 | 无 | 文件字节数 |
 | `storage_class` | text | 非空 | 无 | Standard、IA、Archive、ColdArchive |
+| `signed_url` | text | - | NULL | PDF 或图片的共享签名链接，七天有效 |
+| `signed_url_expires_at` | timestamptz | - | NULL | 签名到期时间，剩余不足一小时更新 |
 | `created_at` | timestamptz | 非空 | now() | 创建时间 |
 | `updated_at` | timestamptz | 非空 | now() | 最近更新时间 |
 

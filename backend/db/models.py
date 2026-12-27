@@ -110,6 +110,10 @@ class File(Identity, Timestamps, Base):
     object_key: Mapped[str] = mapped_column(Text, unique=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     storage_class: Mapped[str] = mapped_column(Text)
+    signed_url: Mapped[str | None] = mapped_column(Text)
+    signed_url_expires_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 class Publication(Identity, Timestamps, Base):

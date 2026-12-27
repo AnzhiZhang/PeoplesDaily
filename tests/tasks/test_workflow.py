@@ -175,15 +175,22 @@ class WorkflowTests(unittest.TestCase):
             db.get(Issue, issue_id).pdf_file_id = file.id
         config = Config()
         config.oss.pretty_endpoint = 'https://files.example.com'
+        config.oss.access_key_id = 'test-key'
+        config.oss.access_key_secret = 'test-secret'
+        config.oss.bucket_name = 'archive'
+        config.oss.region = 'cn-hongkong'
+        self.login()
         with patch('backend.api.issues.Config.load', return_value=config):
             response = self.client.get(
                 f'/api/issues/{self.date}/pdf', follow_redirects=False
             )
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(
-            response.headers['location'],
-            'https://files.example.com/2026/11/10/test%20paper.pdf',
+        self.assertTrue(
+            response.headers['location'].startswith(
+                'https://files.example.com/2026/11/10/test%20paper.pdf?'
+            )
         )
+        self.assertIn('x-oss-expires=604800', response.headers['location'])
 
     def test_cached_pdf_needs_no_zip_when_oss_is_disabled(self):
         issue_id = self.issue()

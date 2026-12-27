@@ -3,10 +3,13 @@ import ipaddress
 import logging
 from typing import Literal
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo
 
+import oss2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.config import Config
 from backend.db.models import (
@@ -18,6 +21,8 @@ from backend.db.models import (
     Issue,
     Page,
 )
+from backend.db.session import utcnow
+from backend.storage.oss import signed_url
 
 from .dependencies import current_user, session
 
@@ -62,6 +67,11 @@ def issues(
     }
 
 
+def public_pdf(date):
+    today = utcnow().astimezone(ZoneInfo('Asia/Shanghai')).date()
+    return today - datetime.timedelta(days=29) <= date <= today
+
+
 def find_issue(date, database):
     issue = database.scalar(select(Issue).where(Issue.date == date))
     if issue is None:
@@ -88,6 +98,7 @@ def issue_detail(
         'page_count': issue.page_count,
         'html_url': issue.html_url,
         'has_pdf': issue.pdf_file_id is not None,
+        'public_pdf': public_pdf(issue.date),
         'digest': digest.content if digest else None,
         'pages': [
             {
@@ -121,6 +132,19 @@ def image_list(
 def redirect_file(date, name, request, database, user):
     issue = find_issue(date, database)
     if name == 'pdf':
+        if user is None and not public_pdf(date):
+            if request.url.path.startswith('/archive/'):
+                destination = quote(f'/archive/{date}/pdf', safe='/')
+                return RedirectResponse(
+                    '/login?next=' + destination,
+                    status_code=302,
+                    headers={'Cache-Control': 'no-store'},
+                )
+            raise HTTPException(
+                401,
+                '请登录后阅读历史 PDF',
+                headers={'Cache-Control': 'no-store'},
+            )
         file_id = issue.pdf_file_id
     else:
         images = database.scalar(
@@ -130,18 +154,44 @@ def redirect_file(date, name, request, database, user):
     file = database.get(File, file_id) if file_id else None
     if not file or file.issue_id != issue.id:
         raise HTTPException(404, '文件尚未上传')
-    file_url = request.app.state.cdn_url
-    if file_url is None:
-        worker = getattr(request.app.state, 'worker', None)
-        try:
-            config = worker.config if worker else Config.load()
-            file_url = config.oss.pretty_endpoint
-        except (ValueError, OSError):
-            raise HTTPException(503, '文件访问配置尚未完成') from None
-    if not file_url:
-        raise HTTPException(503, '请配置 oss.pretty_endpoint')
-    if urlsplit(file_url).scheme != 'https' or not urlsplit(file_url).netloc:
-        raise HTTPException(503, 'oss.pretty_endpoint 必须是 HTTPS 地址')
+    worker = getattr(request.app.state, 'worker', None)
+    try:
+        config = worker.config if worker else Config.load()
+    except (ValueError, OSError):
+        raise HTTPException(503, '文件访问配置尚未完成') from None
+    endpoint = request.app.state.cdn_url or config.oss.pretty_endpoint
+    if not endpoint:
+        raise HTTPException(503, '请配置 OSS_PRETTY_ENDPOINT')
+    domain = urlsplit(endpoint)
+    if (
+        domain.scheme != 'https'
+        or not domain.netloc
+        or domain.username
+        or domain.password
+        or domain.path not in ('', '/')
+        or domain.query
+        or domain.fragment
+    ):
+        raise HTTPException(503, 'OSS_PRETTY_ENDPOINT 必须是 HTTPS 域名')
+    if not all(
+        (
+            config.oss.access_key_id,
+            config.oss.access_key_secret,
+            config.oss.bucket_name,
+            config.oss.region,
+        )
+    ):
+        raise HTTPException(503, 'OSS 文件签名配置不完整')
+    try:
+        target = (
+            signed_url(database, file, config.oss, endpoint, utcnow())
+            if request.method == 'GET'
+            else None
+        )
+    except (ValueError, oss2.exceptions.OssError, SQLAlchemyError) as error:
+        database.rollback()
+        logger.error('File signing failed: %s', type(error).__name__)
+        raise HTTPException(503, '文件链接暂时不可用，请稍后重试') from None
     try:
         ip = str(
             ipaddress.ip_address(request.client.host if request.client else '')
@@ -149,30 +199,40 @@ def redirect_file(date, name, request, database, user):
     except ValueError:
         ip = None
     try:
-        if ip is None:
-            raise ValueError('Client IP is unavailable')
-        database.add(
-            AccessLog(
-                file_id=file.id,
-                user_id=user.id if user else None,
-                storage_class=file.storage_class,
-                ip_address=ip,
-                method=request.method,
-                user_agent=request.headers.get('user-agent', '')[:1000],
-                referer=request.headers.get('referer', '')[:2000],
+        if ip is not None:
+            database.add(
+                AccessLog(
+                    file_id=file.id,
+                    user_id=user.id if user else None,
+                    storage_class=file.storage_class,
+                    ip_address=ip,
+                    method=request.method,
+                    user_agent=request.headers.get('user-agent', '')[:1000],
+                    referer=request.headers.get('referer', '')[:2000],
+                )
             )
-        )
+        else:
+            logger.warning('File access IP is unavailable')
         database.commit()
-    except Exception:
+    except SQLAlchemyError as error:
         database.rollback()
-        logger.exception('Could not save file access log')
-    return RedirectResponse(
-        file_url.rstrip('/') + '/' + quote(file.object_key, safe='/'),
-        status_code=302,
-        headers={'Cache-Control': 'no-store'},
-    )
+        logger.error('File access save failed: %s', type(error).__name__)
+        raise HTTPException(503, '文件访问暂时不可用，请稍后重试') from None
+    headers = {'Cache-Control': 'no-store'}
+    if request.method == 'HEAD':
+        headers['Content-Length'] = str(file.size_bytes)
+        return Response(
+            media_type='application/pdf' if name == 'pdf' else 'image/png',
+            headers=headers,
+        )
+    return RedirectResponse(target, status_code=302, headers=headers)
 
 
+@router.api_route(
+    '/archive/{date}/pdf',
+    methods=['GET', 'HEAD'],
+    include_in_schema=False,
+)
 @router.api_route('/api/issues/{date}/pdf', methods=['GET', 'HEAD'])
 def pdf(
     date: datetime.date,
