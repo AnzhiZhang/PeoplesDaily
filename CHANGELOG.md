@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.1](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.0...v3.3.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* keep archive detail tabs in a stable order ([0f12d47](https://github.com/AnzhiZhang/PeoplesDaily/commit/0f12d4734f762ad0b35ff1b64fee21e6adb7b8cf))
+
 ## [3.3.0](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.2.0...v3.3.0) (2026-12-27)
 
 
