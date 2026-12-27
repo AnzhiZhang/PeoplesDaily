@@ -237,7 +237,7 @@ function IssuePage({ isAdmin }: { isAdmin: boolean }) {
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {article.title}
+                        {article.title || "无标题条目"}
                         <span>↗</span>
                       </a>
                     ))}
