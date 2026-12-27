@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.3](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.2...v3.3.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* let idle archive workers release database compute ([3abb074](https://github.com/AnzhiZhang/PeoplesDaily/commit/3abb07468f2798ff3af185a4d2fa0f226f313dcf))
+* remove complete expired date directories ([7b020ec](https://github.com/AnzhiZhang/PeoplesDaily/commit/7b020ec9eb9cb36f11f0b44a9dc324757419f673))
+
 ## [3.3.2](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.1...v3.3.2) (2026-12-27)
 
 
