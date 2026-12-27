@@ -591,8 +591,8 @@ class WorkflowTests(unittest.TestCase):
             send.assert_called_once()
             self.assertTrue(
                 send.call_args.args[3].startswith(
-                    '[在线阅读](http://localhost:8000/archive/'
-                    f'{self.date})\n\n'
+                    '[在线阅读 PDF](http://localhost:8000/archive/'
+                    f'{self.date}/pdf)\n\n'
                 )
             )
             self.assertIn(

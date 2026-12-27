@@ -84,7 +84,9 @@ def send(repository, config, daily, replace=False):
         body = daily.data.summary
         origin = os.environ.get('SITE_ORIGIN', '').rstrip('/')
         if origin:
-            body = f'[在线阅读]({origin}/archive/{daily.date})\n\n' + body
+            body = (
+                f'[在线阅读 PDF]({origin}/archive/{daily.date}/pdf)\n\n' + body
+            )
             body += f'\n\n[Unsubscribe]({origin}/profile/unsubscribe)'
         weekday = '一二三四五六日'[daily.date.weekday()]
         try:
