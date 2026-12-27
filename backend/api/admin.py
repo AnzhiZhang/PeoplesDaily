@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 
 from backend.config import Config
 from backend.db.models import (
@@ -18,7 +18,7 @@ from backend.db.models import (
 from backend.db.repository import Repository
 from backend.db.session import utcnow
 from backend.services.integrity import file_inventory
-from backend.services.statistics import report
+from backend.services.statistics import SHANGHAI, report
 from backend.tasks.scheduler import ACTIVE, create_run, task_steps
 
 from .dependencies import administrator, public_user, session
@@ -58,43 +58,86 @@ class Reconcile(BaseModel):
 router = APIRouter(prefix='/api/admin', dependencies=[Depends(administrator)])
 
 
+class CostOptions(BaseModel):
+    package_gb: float = Field(default=0, ge=0, le=1_000_000)
+    package_yearly_price: float = Field(default=0, ge=0, le=1_000_000)
+    free_standard_gb: float = Field(default=0, ge=0, le=1_000_000)
+    free_outbound_gb: float = Field(default=0, ge=0, le=1_000_000)
+
+
 @router.get('/dashboard')
-def dashboard(db=Depends(session)):
-    return report(db)
+def dashboard(costs: CostOptions = Depends(), db=Depends(session)):
+    return report(db, **costs.model_dump())
 
 
 @router.get('/analytics')
 def analytics(
     days: int = Query(30, ge=1, le=3660),
     storage_days: int = Query(30, ge=0, le=3650),
+    costs: CostOptions = Depends(),
     db=Depends(session),
 ):
-    return report(db, days, storage_days=storage_days)
+    return report(db, days, storage_days=storage_days, **costs.model_dump())
 
 
 @router.get('/access-logs')
 def access_logs(
     offset: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(8, ge=1, le=100),
+    start: datetime.date | None = None,
+    end: datetime.date | None = None,
+    issue_date: datetime.date | None = None,
+    search: str = Query('', max_length=200),
+    method: Literal['GET', 'HEAD'] | None = None,
+    storage_class: Literal['Standard', 'IA', 'Archive', 'ColdArchive']
+    | None = None,
     db=Depends(session),
 ):
-    records = db.execute(
+    if start and end and start > end:
+        raise HTTPException(422, '起始日期不能晚于结束日期')
+    conditions = []
+    if start:
+        conditions.append(
+            AccessLog.accessed_at
+            >= datetime.datetime.combine(
+                start, datetime.time(), SHANGHAI
+            ).astimezone(datetime.UTC)
+        )
+    if end:
+        conditions.append(
+            AccessLog.accessed_at
+            < datetime.datetime.combine(
+                end + datetime.timedelta(days=1), datetime.time(), SHANGHAI
+            ).astimezone(datetime.UTC)
+        )
+    if issue_date:
+        conditions.append(Issue.date == issue_date)
+    if method:
+        conditions.append(AccessLog.method == method)
+    if storage_class:
+        conditions.append(AccessLog.storage_class == storage_class)
+    if search.strip():
+        conditions.append(
+            or_(
+                User.email.icontains(search.strip(), autoescape=True),
+                cast(AccessLog.ip_address, String).contains(
+                    search.strip(), autoescape=True
+                ),
+            )
+        )
+    query = (
         select(AccessLog, User.email, Issue.date)
-        .join(
-            File,
-            AccessLog.file_id == File.id,
-        )
+        .join(File, AccessLog.file_id == File.id)
         .join(Issue, File.issue_id == Issue.id)
-        .outerjoin(
-            User,
-            AccessLog.user_id == User.id,
-        )
-        .order_by(AccessLog.id.desc())
-        .offset(offset)
-        .limit(limit)
+        .outerjoin(User, AccessLog.user_id == User.id)
+        .where(*conditions)
+    )
+    records = db.execute(
+        query.order_by(AccessLog.id.desc()).offset(offset).limit(limit)
     ).all()
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
     return {
-        'total': db.scalar(select(func.count(AccessLog.id))),
+        'total': total,
         'items': [
             fields(
                 record,
@@ -120,8 +163,11 @@ def scheduler(
     return {
         'schedule_enabled': bool(worker and worker.config.cron_enabled),
         'steps': sorted(task_steps(worker.config, {})) if worker else [],
-        'channels': [name for name in ('email', 'telegram', 'x')
-                     if worker and getattr(worker.config, name).enabled],
+        'channels': [
+            name
+            for name in ('email', 'telegram', 'x')
+            if worker and getattr(worker.config, name).enabled
+        ],
         'timezone': 'Asia/Shanghai',
         'hour': 6,
         'minute': 0,
@@ -137,7 +183,8 @@ def runs(
     end: datetime.date | None = None,
     status: Literal[
         'queued', 'running', 'retry_wait', 'completed', 'failed', 'cancelled'
-    ] | None = None,
+    ]
+    | None = None,
     db=Depends(session),
 ):
     if start and end and start > end:

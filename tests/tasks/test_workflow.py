@@ -878,7 +878,7 @@ class WorkflowTests(unittest.TestCase):
             side_effect=lambda value: cast(sum_value(value), Numeric(30, 0)),
         ):
             result = self.client.get(
-                '/api/admin/analytics?days=7&storage_days=2'
+                '/api/admin/analytics?days=7&storage_days=2&free_outbound_gb=5'
             ).json()
         self.assertEqual(result['requests'], 2)
         self.assertEqual(result['get_bytes_estimate'], 6 * 1024**3)
@@ -917,7 +917,10 @@ class WorkflowTests(unittest.TestCase):
                     )
                 )
         self.login()
-        costs = self.client.get('/api/admin/analytics').json()['cost_estimate']
+        costs = self.client.get(
+            '/api/admin/analytics?package_gb=40&package_yearly_price=9'
+            '&free_standard_gb=5'
+        ).json()['cost_estimate']
         self.assertEqual(costs['capacity_per_month'], 6.82)
         self.assertEqual(costs['capacity_with_package_per_month'], 2.13)
         self.assertEqual(costs['standard_package_gb'], 40)

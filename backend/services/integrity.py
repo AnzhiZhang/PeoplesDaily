@@ -3,8 +3,15 @@ from sqlalchemy import select
 from backend.db.models import File, Images
 
 
-def file_inventory(db, issue):
-    images = db.scalar(select(Images).where(Images.issue_id == issue.id))
+def file_inventory(db, issue, files=None, images=None):
+    if files is None:
+        images = db.scalar(select(Images).where(Images.issue_id == issue.id))
+        files = {
+            file.id: file
+            for file in db.scalars(
+                select(File).where(File.issue_id == issue.id)
+            )
+        }
     expected = [
         ('pdf', '报纸 PDF', issue.pdf_file_id),
         ('zip', '版面 ZIP', issue.zip_file_id),
@@ -20,10 +27,6 @@ def file_inventory(db, issue):
             expected.append(
                 ('commentary', '评论图片', images.commentary_file_id)
             )
-    files = {
-        file.id: file
-        for file in db.scalars(select(File).where(File.issue_id == issue.id))
-    }
     identifiers = [value for _, _, value in expected if value is not None]
     items = []
     for role, label, identifier in expected:

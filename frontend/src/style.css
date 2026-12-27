@@ -231,6 +231,10 @@ main {
   border-bottom: 1px solid #e5e2de;
   padding-bottom: 16px;
 }
+.admin-nav > a {
+  width: 80px;
+  text-align: center;
+}
 .admin-nav .active {
   color: #991b1b;
   border-bottom: 2px solid #b91c1c;
@@ -294,5 +298,131 @@ main {
   }
   .calendar-status {
     font-size: 11px;
+  }
+}
+
+main:has(.admin-nav) {
+  max-width: 1440px;
+  padding-top: 28px;
+}
+.insights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+.insights-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.insights-heading h2 {
+  margin: 0 0 6px !important;
+}
+.insights-heading .ant-typography-secondary {
+  font-size: 12px;
+}
+.insights .ant-card-head {
+  min-height: 44px;
+}
+.insights .metric-card {
+  height: 100%;
+  min-height: 118px;
+  border-top: 2px solid #e5d5cf;
+}
+.metric-card .ant-statistic-content {
+  font-size: 25px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.metric-card .ant-statistic-title {
+  color: #666;
+  font-size: 13px;
+}
+.metric-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.chart-note {
+  display: block;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.storage-totals,
+.inline-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid #eee;
+  color: #666;
+  font-size: 12px;
+}
+.storage-totals strong,
+.inline-metrics strong {
+  color: #262626;
+  margin-left: 6px;
+}
+.latest-download {
+  padding: 10px 12px;
+  margin-top: 12px;
+  background: #faf8f5;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.analysis-tabs > .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+.analysis-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+  padding-inline: 4px;
+}
+.recipient-states {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 12px;
+}
+.recipient-states > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid #eee;
+  border-radius: 4px;
+}
+.recipient-states strong {
+  font-size: 24px;
+}
+.insights .ant-form.log-filters {
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.log-filters .ant-form-item {
+  margin: 0;
+}
+.log-filters input[type="date"] {
+  width: 150px;
+}
+.insights .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .insights {
+    gap: 12px;
+  }
+  .metric-card .ant-statistic-content {
+    font-size: 20px;
+  }
+  .insights-heading {
+    align-items: flex-start;
+  }
+  .log-filters .ant-form-item {
+    max-width: 100%;
   }
 }
