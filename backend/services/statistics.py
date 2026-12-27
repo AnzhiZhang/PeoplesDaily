@@ -83,6 +83,11 @@ def report(db, days=30, storage_days=30):
             AccessLog.storage_class,
         )
     ).all()
+    # PostgreSQL SUM(bigint) returns numeric (Decimal).
+    groups = [
+        (period, storage_class, count, int(size))
+        for period, storage_class, count, size in groups
+    ]
     get_bytes = sum(row[3] for row in groups)
     retrieval = sum(row[3] / GIB * RETRIEVAL.get(row[1], 0) for row in groups)
     months = defaultdict(int)

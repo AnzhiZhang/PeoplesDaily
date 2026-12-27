@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
-from sqlalchemy import select
+from sqlalchemy import Numeric, cast, func, select
 
 from backend.app import create_app
 from backend.channels import email, telegram
@@ -866,9 +866,15 @@ class WorkflowTests(unittest.TestCase):
                     )
                 )
         self.login()
-        result = self.client.get(
-            '/api/admin/analytics?days=7&storage_days=2'
-        ).json()
+        # Match PostgreSQL's numeric return type for SUM(bigint).
+        sum_value = func.sum
+        with patch(
+            'backend.services.statistics.func.sum',
+            side_effect=lambda value: cast(sum_value(value), Numeric(30, 0)),
+        ):
+            result = self.client.get(
+                '/api/admin/analytics?days=7&storage_days=2'
+            ).json()
         self.assertEqual(result['requests'], 2)
         self.assertEqual(result['get_bytes_estimate'], 6 * 1024**3)
         self.assertEqual(result['cost_estimate']['outbound_in_period'], 0.75)
