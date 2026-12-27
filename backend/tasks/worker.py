@@ -23,7 +23,6 @@ from backend.services.digest import generate_digest
 from backend.services.images import generate_images
 from backend.services.newspaper import DailyIssue
 from backend.storage import oss
-from backend.storage.local import IMAGE_NAMES
 from backend.storage.oss import create_bucket
 
 from .scheduler import (
@@ -702,18 +701,49 @@ class Worker:
             protected = set(
                 db.scalars(select(Run.date).where(Run.status.in_(ACTIVE)))
             )
+        root = Path(self.directory).resolve()
+        removed = 0
         for issue in candidates:
             if issue.date in protected:
                 continue
-            path = Path(self.directory) / f'{issue.date:%Y/%m/%d}'
-            # Remove only reproducible processing files, never arbitrary data.
-            for file in (
-                path / f'{issue.date}.pdf',
-                path / f'{issue.date}.zip',
+            path = root / f'{issue.date:%Y/%m/%d}'
+            # Never follow a date/month/year symlink outside the cache tree.
+            if any(
+                part.is_symlink()
+                for part in (path, path.parent, path.parent.parent)
             ):
-                file.unlink(missing_ok=True)
-            for _, filename in IMAGE_NAMES:
-                (path / 'images' / filename).unlink(missing_ok=True)
+                logger.warning('Local cleanup skipped symlink: %s', path)
+                continue
+            if not path.is_dir():
+                continue
+            with self.sessions.begin() as db:
+                # Coordinate with create_run so a task cannot be queued while
+                # its processing directory is being removed.
+                if db.bind.dialect.name == 'postgresql':
+                    db.execute(
+                        text('SELECT pg_advisory_xact_lock(:key)'),
+                        {'key': issue.date.toordinal()},
+                    )
+                active = db.scalar(
+                    select(Run.id).where(
+                        Run.date == issue.date,
+                        Run.status.in_(ACTIVE),
+                    )
+                )
+                if active is not None:
+                    continue
+                try:
+                    shutil.rmtree(path)
+                except OSError:
+                    logger.exception('Local cleanup failed: %s', path)
+                    continue
+            removed += 1
+            logger.info('Local cleanup removed date directory: %s', issue.date)
+        logger.info(
+            'Local cleanup completed: %s date directories removed before %s',
+            removed,
+            cutoff,
+        )
 
 
 def _raise_dependency(name):
