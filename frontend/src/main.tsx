@@ -326,33 +326,6 @@ function IssuePage({ user }: { user: User | null }) {
                 },
               ]
             : []),
-          ...(images.length
-            ? [
-                {
-                  key: "images",
-                  label: "图片",
-                  children: (
-                    <div className="images">
-                      {images.map((name) => (
-                        <img
-                          key={name}
-                          alt={
-                            (
-                              {
-                                frontpage: "头版",
-                                highlights: "要点",
-                                commentary: "评论",
-                              } as Record<string, string>
-                            )[name] ?? name
-                          }
-                          src={`/api/issues/${date}/images/${name}`}
-                        />
-                      ))}
-                    </div>
-                  ),
-                },
-              ]
-            : []),
           ...(data.has_pdf
             ? [
                 {
@@ -388,6 +361,33 @@ function IssuePage({ user }: { user: User | null }) {
                     <Suspense fallback={<Skeleton active />}>
                       <IssueFiles date={date} />
                     </Suspense>
+                  ),
+                },
+              ]
+            : []),
+          ...(images.length
+            ? [
+                {
+                  key: "images",
+                  label: "图片",
+                  children: (
+                    <div className="images">
+                      {images.map((name) => (
+                        <img
+                          key={name}
+                          alt={
+                            (
+                              {
+                                frontpage: "头版",
+                                highlights: "要点",
+                                commentary: "评论",
+                              } as Record<string, string>
+                            )[name] ?? name
+                          }
+                          src={`/api/issues/${date}/images/${name}`}
+                        />
+                      ))}
+                    </div>
                   ),
                 },
               ]
