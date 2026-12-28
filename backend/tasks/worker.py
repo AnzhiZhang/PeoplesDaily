@@ -85,6 +85,11 @@ class Worker:
         self.queue_path = queue_signal(sessions)
         self.next_check = utcnow()
         self.queue_version = None
+        self.enqueue_lock = threading.Lock()
+        self.scheduled_date = None
+        self.pending_schedule_date = None
+        self.enqueue_retry_at = None
+        self.enqueue_failures = 0
 
     def start(self, background=True):
         self.config = self.config or Config.load()
@@ -142,25 +147,45 @@ class Worker:
                     step.finished_at = utcnow()
 
     def enqueue_today(self):
-        date = datetime.datetime.now(BEIJING).date()
-        with self.sessions() as db:
-            if db.scalar(
-                select(Run.id).where(
-                    Run.date == date, Run.trigger_type == 'scheduled'
-                )
-            ):
-                return
+        if not self.enqueue_lock.acquire(blocking=False):
+            return
         try:
-            create_run(
-                self.sessions,
-                date,
-                'scheduled',
-                options={
-                    'publish': ['email', 'telegram', 'x'],
-                },
-            )
-        except ValueError:
-            pass
+            now = datetime.datetime.now(BEIJING)
+            date = self.pending_schedule_date
+            if date is None:
+                if now.hour < 6 or self.scheduled_date == now.date():
+                    return
+                date = now.date()
+            if self.enqueue_retry_at and utcnow() < self.enqueue_retry_at:
+                return
+            self.pending_schedule_date = date
+            try:
+                identifier = create_run(
+                    self.sessions,
+                    date,
+                    'scheduled',
+                    options={'publish': ['email', 'telegram', 'x']},
+                )
+            except Exception as error:
+                delay = (60, 120, 300, 600)[min(self.enqueue_failures, 3)]
+                self.enqueue_failures += 1
+                self.enqueue_retry_at = utcnow() + datetime.timedelta(
+                    seconds=delay
+                )
+                logger.warning(
+                    'Scheduled enqueue failed for %s (%s); retrying in %ss',
+                    date,
+                    type(error).__name__,
+                    delay,
+                )
+                return
+            self.scheduled_date = date
+            self.pending_schedule_date = None
+            self.enqueue_retry_at = None
+            self.enqueue_failures = 0
+            logger.info('Scheduled task ready for %s: run %s', date, identifier)
+        finally:
+            self.enqueue_lock.release()
 
     def acquire_lock(self):
         with self.lock_guard:
@@ -210,6 +235,10 @@ class Worker:
         return value
 
     def heartbeat(self):
+        # Local checks only once the daily enqueue has succeeded. Failed
+        # enqueues are retried without keeping an idle database awake.
+        if self.config and self.config.cron_enabled:
+            self.enqueue_today()
         with self.lock_guard:
             if self.lock_connection and not self.lock_lost.is_set():
                 try:

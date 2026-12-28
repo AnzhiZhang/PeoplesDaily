@@ -53,24 +53,33 @@ def create_run(
                 text('SELECT pg_advisory_xact_lock(:key)'),
                 {'key': date.toordinal()},
             )
-        exists = db.scalar(
-            select(Run.id).where(
-                Run.date == date,
-                Run.status.in_(ACTIVE),
+        run = None
+        if trigger == 'scheduled':
+            run = db.scalar(
+                select(Run).where(
+                    Run.date == date,
+                    Run.trigger_type == 'scheduled',
+                )
             )
-        )
-        if exists:
-            raise ValueError('该日期已有待执行或正在运行的任务')
-        run = Run(
-            date=date,
-            trigger_type=trigger,
-            mode=mode,
-            options=options or {},
-            retry_of_id=retry_of,
-            max_attempts=max_attempts,
-        )
-        db.add(run)
-        db.flush()
+        if run is None:
+            exists = db.scalar(
+                select(Run.id).where(
+                    Run.date == date,
+                    Run.status.in_(ACTIVE),
+                )
+            )
+            if exists:
+                raise ValueError('该日期已有待执行或正在运行的任务')
+            run = Run(
+                date=date,
+                trigger_type=trigger,
+                mode=mode,
+                options=options or {},
+                retry_of_id=retry_of,
+                max_attempts=max_attempts,
+            )
+            db.add(run)
+            db.flush()
         identifier = run.id
     # Notify only after commit, so the worker cannot miss an uncommitted run.
     queue_signal(sessions).touch()
