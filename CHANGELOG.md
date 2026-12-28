@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.4](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.3...v3.3.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* retry failed scheduled task creation with backoff ([ca97e5f](https://github.com/AnzhiZhang/PeoplesDaily/commit/ca97e5f76f2eb987e1a48404c82b6e89771693f8))
+
 ## [3.3.3](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.2...v3.3.3) (2026-12-27)
 
 
