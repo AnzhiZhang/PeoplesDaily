@@ -119,7 +119,9 @@ class IdleWorkerTests(unittest.TestCase):
         self.worker.loop()
         self.assertIsNone(self.worker.lock_connection)
         connection.close.assert_called_once()
-        self.assertIn('pg_advisory_unlock', str(connection.execute.call_args.args[0]))
+        self.assertIn(
+            'pg_advisory_unlock', str(connection.execute.call_args.args[0])
+        )
 
     def test_failed_enqueue_does_not_signal(self):
         with patch(
@@ -155,3 +157,44 @@ class IdleWorkerTests(unittest.TestCase):
         self.worker.stop.wait = wait
         self.worker.loop()
         self.assertEqual(len(calls), 2)
+
+    def test_cleanup_runs_after_task_lock_is_released(self):
+        self.worker.lock_engine = Mock()
+        connection = Mock(closed=False)
+        self.worker.lock_connection = connection
+        self.worker.cleanup_pending = True
+
+        def cleanup():
+            self.assertIsNone(self.worker.lock_connection)
+            self.assertIsNone(self.worker.run_id)
+            connection.close.assert_called_once()
+
+        self.worker.cleanup = Mock(side_effect=cleanup)
+        self.worker.stop.wait = lambda seconds: self.worker.stop.set()
+        self.worker.loop()
+        self.worker.cleanup.assert_called_once()
+        self.assertFalse(self.worker.cleanup_pending)
+
+    def test_cleanup_failure_does_not_restart_queue_or_mark_worker_unhealthy(
+        self,
+    ):
+        self.worker.cleanup_pending = True
+        self.worker.cleanup = Mock(side_effect=OSError('offline'))
+        rounds = []
+
+        def wait(seconds):
+            rounds.append(len(self.statements))
+            if len(rounds) == 3:
+                self.worker.stop.set()
+
+        self.worker.stop.wait = wait
+        with self.assertLogs('backend.tasks.worker', level='ERROR'):
+            self.worker.loop()
+        self.worker.cleanup.assert_called_once()
+        self.assertFalse(self.worker.lock_lost.is_set())
+        self.assertIsNone(self.worker.next_check)
+        self.assertEqual(rounds, [rounds[0]] * 3)
+        self.worker.cleanup = Mock()
+        self.worker.cleanup_pending = True
+        self.worker.cleanup_finished_tasks()
+        self.worker.cleanup.assert_called_once()

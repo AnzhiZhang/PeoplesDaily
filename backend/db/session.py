@@ -1,5 +1,6 @@
 import datetime
 import os
+import sys
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
@@ -24,6 +25,23 @@ def create_database(url: str | None = None, direct: bool = False):
             parsed = parsed.set(host=parsed.host.replace('-pooler.', '.'))
             url = parsed.render_as_string(hide_password=False)
     options = {'pool_pre_ping': True}
+    parsed = make_url(url)
+    if parsed.get_backend_name() == 'postgresql':
+        defaults = {
+            'connect_timeout': 10,
+            'keepalives': 1,
+            'keepalives_idle': 30,
+            'keepalives_interval': 10,
+            'keepalives_count': 3,
+            'application_name': 'peoplesdaily',
+        }
+        if sys.platform.startswith('linux'):
+            defaults['tcp_user_timeout'] = 60000
+        options['connect_args'] = {
+            name: value
+            for name, value in defaults.items()
+            if name not in parsed.query
+        }
     if url.startswith('sqlite'):
         options['connect_args'] = {'check_same_thread': False}
         if ':memory:' in url:

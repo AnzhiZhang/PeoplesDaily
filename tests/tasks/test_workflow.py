@@ -406,6 +406,22 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(steps['images'], 'failed')
             self.assertEqual(steps['email'], 'completed')
 
+    def test_completed_task_defers_cleanup_until_after_execution(self):
+        identifier = create_run(self.sessions, self.date, mode='verify')
+        worker = Worker(self.app.state.engine, self.sessions, config=Config())
+        with (
+            patch.object(worker, 'download'),
+            patch.object(worker, 'cleanup') as cleanup,
+        ):
+            worker.tick(identifier)
+            self.assertIsNone(worker.run_id)
+            cleanup.assert_not_called()
+            self.assertTrue(worker.cleanup_pending)
+            worker.cleanup_finished_tasks()
+            cleanup.assert_called_once()
+        with self.sessions() as db:
+            self.assertEqual(db.get(Run, identifier).status, 'completed')
+
     def test_archive_task_skips_ai_and_channels_with_global_features_on(self):
         self.login()
         config = Config()

@@ -2,9 +2,10 @@ import datetime
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from backend.config import Config
@@ -121,24 +122,25 @@ class CleanupTests(unittest.TestCase):
 
     def test_new_task_after_candidate_scan_protects_its_directory(self):
         path = self.add_issue('2026-11-20')
-        begin = self.sessions.begin
+        session = self.worker.cleanup_session
 
-        def enqueue_before_recheck():
-            with begin() as db:
-                db.add(
-                    Run(
-                        date=datetime.date(2026, 11, 20),
-                        trigger_type='manual',
-                        mode='missing',
-                        status='queued',
-                        options={},
-                        max_attempts=3,
+        def enqueue_before_recheck(scan=False):
+            if not scan:
+                with self.sessions.begin() as db:
+                    db.add(
+                        Run(
+                            date=datetime.date(2026, 11, 20),
+                            trigger_type='manual',
+                            mode='missing',
+                            status='queued',
+                            options={},
+                            max_attempts=3,
+                        )
                     )
-                )
-            return begin()
+            return session(scan=scan)
 
         with patch.object(
-            self.sessions, 'begin', side_effect=enqueue_before_recheck
+            self.worker, 'cleanup_session', side_effect=enqueue_before_recheck
         ):
             self.worker.cleanup()
         self.assertTrue(path.exists())
@@ -170,3 +172,56 @@ class CleanupTests(unittest.TestCase):
             with self.assertLogs('backend.tasks.worker', level='ERROR'):
                 self.worker.cleanup()
         self.assertTrue(path.exists())
+
+    def test_scan_session_applies_transaction_local_timeouts(self):
+        db = Mock()
+        db.bind.dialect.name = 'postgresql'
+        with patch.object(self.worker, 'sessions', return_value=db):
+            with self.worker.cleanup_session(scan=True):
+                pass
+        statements = [str(call.args[0]) for call in db.execute.call_args_list]
+        self.assertIn("SET LOCAL statement_timeout = '30s'", statements)
+        self.assertIn("SET LOCAL lock_timeout = '5s'", statements)
+        self.assertIn(
+            "SET LOCAL idle_in_transaction_session_timeout = '30s'",
+            statements,
+        )
+        db.commit.assert_called_once()
+        db.close.assert_called_once()
+        db.invalidate.assert_not_called()
+
+    def test_delete_session_keeps_date_lock_during_filesystem_work(self):
+        db = Mock()
+        db.bind.dialect.name = 'postgresql'
+        with patch.object(self.worker, 'sessions', return_value=db):
+            with self.worker.cleanup_session():
+                pass
+        statements = [str(call.args[0]) for call in db.execute.call_args_list]
+        self.assertFalse(any('idle_in_transaction' in s for s in statements))
+        db.commit.assert_called_once()
+
+    def test_query_failure_discards_connection_without_rollback(self):
+        db = Mock()
+        db.bind.dialect.name = 'postgresql'
+        with patch.object(self.worker, 'sessions', return_value=db):
+            with self.assertRaises(OperationalError):
+                with self.worker.cleanup_session(scan=True):
+                    raise OperationalError('SELECT', {}, OSError('offline'))
+        db.invalidate.assert_called_once()
+        db.rollback.assert_not_called()
+        db.commit.assert_not_called()
+        db.close.assert_called_once()
+
+    def test_commit_failure_also_discards_connection(self):
+        db = Mock()
+        db.bind.dialect.name = 'postgresql'
+        db.commit.side_effect = OperationalError(
+            'COMMIT', {}, OSError('offline')
+        )
+        with patch.object(self.worker, 'sessions', return_value=db):
+            with self.assertRaises(OperationalError):
+                with self.worker.cleanup_session(scan=True):
+                    pass
+        db.invalidate.assert_called_once()
+        db.rollback.assert_not_called()
+        db.close.assert_called_once()

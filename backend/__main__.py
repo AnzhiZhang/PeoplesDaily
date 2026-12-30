@@ -92,6 +92,7 @@ def main():
                 print(record.error)
             if record.status != 'completed':
                 raise SystemExit(1)
+        worker.cleanup_finished_tasks()
     finally:
         worker.close()
         engine.dispose()

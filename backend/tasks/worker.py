@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZipFile
@@ -90,6 +91,7 @@ class Worker:
         self.pending_schedule_date = None
         self.enqueue_retry_at = None
         self.enqueue_failures = 0
+        self.cleanup_pending = False
 
     def start(self, background=True):
         self.config = self.config or Config.load()
@@ -302,6 +304,8 @@ class Worker:
                 self.release_lock()
                 if self.lock_lost.is_set():
                     self.next_check = utcnow() + datetime.timedelta(seconds=30)
+            if not self.stop.is_set() and not self.lock_lost.is_set():
+                self.cleanup_finished_tasks()
             self.stop.wait(2)
 
     def tick(self, identifier=None):
@@ -708,7 +712,46 @@ class Worker:
                 current.status = 'failed' if errors else 'completed'
                 current.finished_at = utcnow()
         if not errors:
+            self.cleanup_pending = True
+
+    def cleanup_finished_tasks(self):
+        if not self.cleanup_pending:
+            return
+        self.cleanup_pending = False
+        # Maintenance must not keep the task execution lock/heartbeat alive.
+        self.release_lock()
+        try:
             self.cleanup()
+        except Exception:
+            logger.exception(
+                'Local cleanup failed; retrying after the next successful task'
+            )
+
+    @contextmanager
+    def cleanup_session(self, scan=False):
+        db = self.sessions()
+        try:
+            if db.bind.dialect.name == 'postgresql':
+                db.execute(text("SET LOCAL statement_timeout = '30s'"))
+                db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                if scan:
+                    db.execute(
+                        text(
+                            "SET LOCAL idle_in_transaction_session_timeout = '30s'"
+                        )
+                    )
+                db.execute(
+                    text("SET LOCAL application_name = 'peoplesdaily-cleanup'")
+                )
+            yield db
+            db.commit()
+        except BaseException:
+            # A failed cleanup connection is discarded instead of attempting
+            # another network round trip to roll back an unusable connection.
+            db.invalidate()
+            raise
+        finally:
+            db.close()
 
     def cleanup(self):
         days = self.config.local_retention_days
@@ -719,9 +762,10 @@ class Worker:
         )
         from backend.db.models import Issue
 
-        with self.sessions() as db:
+        logger.info('Local cleanup scanning dates before %s', cutoff)
+        with self.cleanup_session(scan=True) as db:
             candidates = db.scalars(
-                select(Issue).where(
+                select(Issue.date).where(
                     Issue.date < cutoff,
                     Issue.pdf_file_id.is_not(None),
                     Issue.zip_file_id.is_not(None),
@@ -730,12 +774,15 @@ class Worker:
             protected = set(
                 db.scalars(select(Run.date).where(Run.status.in_(ACTIVE)))
             )
+        logger.info(
+            'Local cleanup scan completed: %s candidate dates', len(candidates)
+        )
         root = Path(self.directory).resolve()
         removed = 0
-        for issue in candidates:
-            if issue.date in protected:
+        for date in candidates:
+            if date in protected:
                 continue
-            path = root / f'{issue.date:%Y/%m/%d}'
+            path = root / f'{date:%Y/%m/%d}'
             # Never follow a date/month/year symlink outside the cache tree.
             if any(
                 part.is_symlink()
@@ -745,17 +792,17 @@ class Worker:
                 continue
             if not path.is_dir():
                 continue
-            with self.sessions.begin() as db:
+            with self.cleanup_session() as db:
                 # Coordinate with create_run so a task cannot be queued while
                 # its processing directory is being removed.
                 if db.bind.dialect.name == 'postgresql':
                     db.execute(
                         text('SELECT pg_advisory_xact_lock(:key)'),
-                        {'key': issue.date.toordinal()},
+                        {'key': date.toordinal()},
                     )
                 active = db.scalar(
                     select(Run.id).where(
-                        Run.date == issue.date,
+                        Run.date == date,
                         Run.status.in_(ACTIVE),
                     )
                 )
@@ -767,7 +814,7 @@ class Worker:
                     logger.exception('Local cleanup failed: %s', path)
                     continue
             removed += 1
-            logger.info('Local cleanup removed date directory: %s', issue.date)
+            logger.info('Local cleanup removed date directory: %s', date)
         logger.info(
             'Local cleanup completed: %s date directories removed before %s',
             removed,
