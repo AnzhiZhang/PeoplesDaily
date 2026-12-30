@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.5](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.4...v3.3.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* bound cleanup database waits and release worker lock first ([13558b3](https://github.com/AnzhiZhang/PeoplesDaily/commit/13558b3ed4918e710e3c50fe955b66000d8b4dd0))
+
 ## [3.3.4](https://github.com/AnzhiZhang/PeoplesDaily/compare/v3.3.3...v3.3.4) (2026-12-28)
 
 
